@@ -2,8 +2,8 @@ from dataclasses import dataclass
 import cv2
 from PIL import Image
 
-from utils.image_handling import pil_to_gray_np
-from image_preprocessing import DeskewStage
+from src.utils.image_handling import pil_to_np, ensure_grayscale
+from src.preprocessing.image_preprocessing import DeskewStage
 
 
 @dataclass
@@ -36,7 +36,7 @@ def page_quality_metrics(image: Image.Image) -> PageQualityMetrics:
         PageQualityMetrics: Dataclass of page quality metrics. 
     
     """
-    gray = pil_to_gray_np(image)
+    gray = ensure_grayscale(pil_to_np(image))
 
     laplacian = cv2.Laplacian(gray, cv2.CV_64F)
     blur_score = float(laplacian.var())

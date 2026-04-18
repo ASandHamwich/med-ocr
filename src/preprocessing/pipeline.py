@@ -1,6 +1,6 @@
 from typing import Any
 
-from preprocessing.image_preprocessing import (
+from src.preprocessing.image_preprocessing import (
     ImagePreprocessor,
     GrayscaleStage,
     ContrastStage,
@@ -8,7 +8,7 @@ from preprocessing.image_preprocessing import (
     DeskewStage,
     BinarizeStage,
 )
-from preprocessing.image_checking import PageQualityMetrics
+from src.preprocessing.image_checking import PageQualityMetrics
 
 
 def should_apply_step(
@@ -88,7 +88,7 @@ def build_preprocessor_from_config(
     # Grayscale
     if should_apply_step(
         "grayscale",
-        preprocessing_cfg.get("contrast"),
+        preprocessing_cfg.get("grayscale"),
         metrics,
         thresholds,
     ):

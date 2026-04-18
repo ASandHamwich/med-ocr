@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 from PIL import Image
 from abc import ABC, abstractmethod
-from utils.image_handling import pil_to_np, np_to_pil, ensure_grayscale
+from src.utils.image_handling import pil_to_np, np_to_pil, ensure_grayscale
 
 
 @dataclass
