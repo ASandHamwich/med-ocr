@@ -5,7 +5,8 @@ import logging.config
 import os
 from pathlib import Path
 from typing import Any
-import yaml
+
+from src.utils.config import load_yaml_config
 
 DEFAULT_LOGGER_NAME = "med_ocr"
 DEFAULT_LOG_CONFIG_PATH = Path("config/logging.yaml")
@@ -48,16 +49,17 @@ def load_logging_config(config_path: str | Path = DEFAULT_LOG_CONFIG_PATH) -> di
         ValueError: If the YAML content is empty or not a mapping.
     """
     path = Path(config_path)
-    if not path.exists():
-        raise FileNotFoundError(f"Logging config not found: {path}")
 
-    with path.open("r", encoding="utf-8") as file:
-        config = yaml.safe_load(file)
-
-    if not isinstance(config, dict) or not config:
-        raise ValueError(f"Logging config must be a non-empty YAML mapping: {path}")
+    try:
+        return load_yaml_config(path)
     
-    return config
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Logging config not found: {path}") from exc
+    
+    except ValueError as exc:
+        raise ValueError(
+            f"Logging config must be a non-empty YAML mapping: {path}"
+        ) from exc
 
 
 def _ensure_file_handler_directories(config: dict[str, Any]) -> None:
