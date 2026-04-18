@@ -1,0 +1,19 @@
+preprocessing:
+  grayscale: true 
+  contrast: true
+  denoise: false
+  deskew: check
+  binarize: check
+
+thresholds:
+  skew_abs: 2.0
+  blur_min: 40.0
+  contrast_min: 20.0
+  noise_min: 8.0
+
+fallback_preprocessing:
+  grayscale: true
+  contrast: true
+  denoise: true
+  deskew: true
+  binarize: true
