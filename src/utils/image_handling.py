@@ -1,7 +1,7 @@
 from PIL import Image
 import numpy as np
 import cv2
-from logger import get_logger
+from src.utils.logger import get_logger
 
 """
 Helper functions for converting PIL Images to NumPy arrays and back.
@@ -49,8 +49,8 @@ def ensure_grayscale(array: np.ndarray) -> np.ndarray:
         Image.Image: PIL Image.
 
     """
-    if array.ndim < 3:
-        logger.warning("Current image is not in grayscale; will be automatically applied.")
-        return cv2.cvtColor(array, cv2.COLOR_RGB2GRAY)
+    if array.ndim == 2:
+        return array
 
-    return array
+    logger.warning("Current image is not in grayscale; will be automatically applied.")
+    return cv2.cvtColor(array, cv2.COLOR_RGB2GRAY)
