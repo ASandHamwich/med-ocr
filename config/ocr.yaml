@@ -1,0 +1,22 @@
+ocr:
+  engine: paddle
+
+  paddle:
+    # PaddleOCR constructor kwargs.
+    init_kwargs:
+      lang: en
+      use_angle_cls: true
+      use_gpu: false
+      # det_db_thresh: 0.3
+
+    # kwargs passed to `PaddleOCR.ocr(...)`.
+    ocr_kwargs:
+      cls: true
+
+  tesseract:
+    # Tesseract kwargs
+    lang: eng
+    psm: 6
+    # oem: 3
+    # config: "-c preserve_interword_spaces=1"
+    image_to_data_kwargs: {}
