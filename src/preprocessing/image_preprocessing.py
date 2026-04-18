@@ -240,7 +240,7 @@ class DeskewStage(PreprocessingStage):
         Rotate an image by the provided angle while preserving size.
         
         Args:
-            gray (np.ndarray): Image in NumPy array.
+            array (np.ndarray): Image in NumPy array.
             angle (float): Angle of skew.
 
         Returns:
