@@ -74,3 +74,31 @@ def test_load_document_wraps_pdf_errors(monkeypatch: pytest.MonkeyPatch) -> None
 
     with pytest.raises(DocumentLoadError, match="invalid_pdf_file"):
         load_document(b"%PDF-bad", filename="bad.pdf", content_type="application/pdf")
+
+
+def test_load_document_detects_pdf_by_filename_when_content_type_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_convert_from_bytes(file_bytes: bytes, dpi: int, fmt: str) -> list[Image.Image]:
+        assert file_bytes == b"%PDF-fallback"
+        assert dpi == 200
+        assert fmt == "ppm"
+        return [Image.new("RGB", (9, 11), color=(10, 20, 30))]
+
+    monkeypatch.setattr("src.utils.document_loading.convert_from_bytes", fake_convert_from_bytes)
+
+    pages = load_document(b"%PDF-fallback", filename="fallback.pdf", content_type=None)
+
+    assert len(pages) == 1
+    assert pages[0].mode == "RGB"
+    assert pages[0].size == (9, 11)
+
+
+def test_load_document_prefers_image_mime_type_even_when_extension_is_unknown() -> None:
+    file_bytes = _image_bytes(fmt="PNG", mode="RGB", size=(21, 13))
+
+    pages = load_document(file_bytes, filename="blob.data", content_type="image/png")
+
+    assert len(pages) == 1
+    assert pages[0].mode == "RGB"
+    assert pages[0].size == (21, 13)
