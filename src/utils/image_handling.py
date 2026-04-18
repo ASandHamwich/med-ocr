@@ -1,14 +1,17 @@
 from PIL import Image
 import numpy as np
 import cv2
+from logger import get_logger
 
 """
-Helper functions for converting PIL Images to Grayscaled NumPy arrays and back.
+Helper functions for converting PIL Images to NumPy arrays and back.
 """
 
-def pil_to_gray_np(pil_image: Image.Image) -> np.ndarray:
+logger = get_logger(__name__)
+
+def pil_to_np(pil_image: Image.Image) -> np.ndarray:
     """
-    Convert a PIL image to a 2D grayscale NumPy array.
+    Convert a PIL image to a 2D NumPy array.
     
     Args:
         pil_image (Image.Image): PIL Image.
@@ -17,20 +20,37 @@ def pil_to_gray_np(pil_image: Image.Image) -> np.ndarray:
         np.ndarray: Grayscale NumPy array. 
     """
     img = np.array(pil_image)
-    if img.ndim == 2:
-        return img
-    return cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+
+    return img
 
 
-def gray_np_to_pil(gray: np.ndarray) -> Image.Image:
+def np_to_pil(array: np.ndarray) -> Image.Image:
     """
-    Convert a 2D grayscale NumPy array to a PIL image.
+    Convert a 2D NumPy array to a PIL image.
 
     Args:
-        gray (np.ndarray): NumPy array of grayscaled Image. 
+        array (np.ndarray): NumPy array of Image. 
     
     Returns: 
         Image.Image: PIL Image.
 
     """
-    return Image.fromarray(gray)
+    return Image.fromarray(array)
+
+
+def ensure_grayscale(array: np.ndarray) -> np.ndarray:
+    """
+    Convert a 2D NumPy array to a PIL image.
+
+    Args:
+        array (np.ndarray): NumPy array of Image. 
+    
+    Returns: 
+        Image.Image: PIL Image.
+
+    """
+    if array.ndim < 3:
+        logger.warning("Current image is not in grayscale; will be automatically applied.")
+        return cv2.cvtColor(array, cv2.COLOR_RGB2GRAY)
+
+    return array

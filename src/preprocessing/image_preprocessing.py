@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 from PIL import Image
 from abc import ABC, abstractmethod
-from utils.image_handling import pil_to_gray_np, gray_np_to_pil
+from utils.image_handling import pil_to_np, np_to_pil, ensure_grayscale
 
 
 @dataclass
@@ -38,12 +38,35 @@ class ImagePreprocessor:
         Returns:
             tuple[Image.Image, PreprocessMetadata]: Preprocessed Image with metadata.
         """
-        metadata = PreprocessMetadata(steps_applied=[])
+        metadata = PreprocessMetadata()
 
         for stage in self.stages:
             image = stage.apply(image, metadata)
 
         return image, metadata
+
+    def run_pages(
+        self, pages: list[Image.Image]
+    ) -> tuple[list[Image.Image], list[PreprocessMetadata]]:
+        """
+        Run all configured stages on multiple pages and return images plus metadata.
+        
+        Args:
+            pages (list[Image.Image]): List of Images in PIL format. 
+
+        Returns:
+            tuple[list[Image.Image], list[PreprocessMetadata]]: Lists of preprocessed Images with metadata.
+        """
+
+        processed_pages = []
+        metadata_list = []
+
+        for page in pages:
+            processed, metadata = self.run_page(page)
+            processed_pages.append(processed)
+            metadata_list.append(metadata)
+
+        return processed_pages, metadata_list
 
 
 # Stages
@@ -62,9 +85,26 @@ class GrayscaleStage(PreprocessingStage):
             Image.Image: Grayscaled image. 
 
         """
-        gray = pil_to_gray_np(image)
+        array = pil_to_np(image)
+        array = self.image_to_grayscale(array)
         metadata.steps_applied.append(self.name)
-        return gray_np_to_pil(gray)
+        return np_to_pil(array)
+
+    @staticmethod
+    def image_to_grayscale(array: np.ndarray) -> np.ndarray:
+        """
+        Converts a PIL image into grayscale.
+
+        Args:
+            array (np.ndarray): Image in NumPy array. 
+        
+        Returns:
+            np.ndarray: NumPy image in grayscale. 
+        """
+        if array.ndim == 2:
+            return array
+        return cv2.cvtColor(array, cv2.COLOR_RGB2GRAY)
+
 
 
 class ContrastStage(PreprocessingStage):
@@ -81,24 +121,25 @@ class ContrastStage(PreprocessingStage):
         Returns:
             Image.Image: Image with enhanced contrast.
         """
-        gray = pil_to_gray_np(image)
-        gray = self.enhance_contrast(gray)
+        array = pil_to_np(image)
+        array = ensure_grayscale(array)
+        array = self.enhance_contrast(array)
         metadata.steps_applied.append(self.name)
-        return gray_np_to_pil(gray)
+        return np_to_pil(array)
 
     @staticmethod
-    def enhance_contrast(gray: np.ndarray) -> np.ndarray:
+    def enhance_contrast(array: np.ndarray) -> np.ndarray:
         """
         Improves local contrast using CLAHE.
         
         Args:
-            gray: Grayscale image in NumPy array.
+            array: Image in NumPy array.
             
         Returns:
             np.ndarray: Image with enhanced contrast in NumPy array.
         """
         clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
-        return clahe.apply(gray)
+        return clahe.apply(array)
 
 
 class DenoiseStage(PreprocessingStage):
@@ -115,23 +156,24 @@ class DenoiseStage(PreprocessingStage):
         Returns:
             Image.Image: Denoised image. 
         """
-        gray = pil_to_gray_np(image)
-        gray = self.light_denoise(gray)
+        array = pil_to_np(image)
+        array = ensure_grayscale(array)
+        array = self.light_denoise(array)
         metadata.steps_applied.append(self.name)
-        return gray_np_to_pil(gray)
+        return np_to_pil(array)
 
     @staticmethod
-    def light_denoise(gray: np.ndarray) -> np.ndarray:
+    def light_denoise(array: np.ndarray) -> np.ndarray:
         """
         Reduce high-frequency noise with a small Gaussian blur kernel.
         
         Args: 
-            gray (np.ndarray): Grayscale image in NumPy array. 
+            array (np.ndarray): Image in NumPy array. 
         
         Returns:
-            np.ndarray: Denoised grayscale image in NumPy array.
+            np.ndarray: Denoised image in NumPy array.
         """
-        return cv2.GaussianBlur(gray, (3, 3), 0)
+        return cv2.GaussianBlur(array, (3, 3), 0)
 
 
 class DeskewStage(PreprocessingStage):
@@ -149,30 +191,31 @@ class DeskewStage(PreprocessingStage):
             metadata (PreprocessMetadata): Image metadata for preprocessing steps taken.
         
         Returns:
-            Image.Image: Grayscaled image. 
+            Image.Image: Deskewed image. 
         """
-        gray = pil_to_gray_np(image)
-        angle = self.compute_skew_angle(gray)
+        array = pil_to_np(image)
+        array = ensure_grayscale(array)
+        angle = self.compute_skew_angle(array)
         metadata.skew_angle = angle
 
         if abs(angle) > self.threshold:
-            gray = self.deskew_gray_image(gray, angle)
+            array = self.deskew_image(array, angle)
             metadata.steps_applied.append(self.name)
 
-        return gray_np_to_pil(gray)
+        return np_to_pil(array)
 
     @staticmethod
-    def compute_skew_angle(gray: np.ndarray) -> float:
+    def compute_skew_angle(array: np.ndarray) -> float:
         """
         Estimate document skew angle in degrees from foreground text pixels.
         
         Args:
-            gray (np.ndarray): Grayscale image in NumPy.
+            array (np.ndarray): Image in NumPy array.
         
         Returns:
             float: Computed angle. 
         """
-        _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        _, thresh = cv2.threshold(array, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
 
         coords = np.column_stack(np.where(thresh > 0))
         if len(coords) == 0:
@@ -192,23 +235,23 @@ class DeskewStage(PreprocessingStage):
         return float(angle)
 
     @staticmethod
-    def deskew_gray_image(gray: np.ndarray, angle: float) -> np.ndarray:
+    def deskew_image(array: np.ndarray, angle: float) -> np.ndarray:
         """
-        Rotate a grayscale image by the provided angle while preserving size.
+        Rotate an image by the provided angle while preserving size.
         
         Args:
-            gray (np.ndarray): Grayscale image in NumPy.
+            gray (np.ndarray): Image in NumPy array.
             angle (float): Angle of skew.
 
         Returns:
-            np.ndarray: Deskewed grayscale image in NumPy array. 
+            np.ndarray: Deskewed image in NumPy array. 
         """
-        h, w = gray.shape[:2]
+        h, w = array.shape[:2]
         center = (w // 2, h // 2)
 
         matrix = cv2.getRotationMatrix2D(center, angle, 1.0)
         rotated = cv2.warpAffine(
-            gray,
+            array,
             matrix,
             (w, h),
             flags=cv2.INTER_CUBIC,
@@ -222,7 +265,7 @@ class BinarizeStage(PreprocessingStage):
 
     def apply(self, image: Image.Image, metadata: PreprocessMetadata) -> Image.Image:
         """
-        Binarize a grayscale image and record this stage in metadata.
+        Binarize an image and record this stage in metadata.
         
         Args:
             image (Image.Image): PIL Image. 
@@ -231,24 +274,25 @@ class BinarizeStage(PreprocessingStage):
         Returns:
             Image.Image: Binarized image.
         """
-        gray = pil_to_gray_np(image)
-        gray = self.binarize_adaptive(gray)
+        array = pil_to_np(image)
+        array = ensure_grayscale(array)
+        array = self.binarize_adaptive(array)
         metadata.steps_applied.append(self.name)
-        return gray_np_to_pil(gray)
+        return np_to_pil(array)
 
     @staticmethod
-    def binarize_adaptive(gray: np.ndarray) -> np.ndarray:
+    def binarize_adaptive(array: np.ndarray) -> np.ndarray:
         """
         Apply adaptive Gaussian thresholding to produce a binary image.
         
         Args:
-            gray (np.ndarray): Grayscale image in NumPy.
+            array (np.ndarray): Image in NumPy array.
         
         Returns:
-            np.ndarray: Binarized grayscale image in NumPy array. 
+            np.ndarray: Binarized image in NumPy array. 
         """
         return cv2.adaptiveThreshold(
-            gray,
+            array,
             255,
             cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
             cv2.THRESH_BINARY,
