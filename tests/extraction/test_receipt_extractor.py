@@ -1,0 +1,168 @@
+"""Unit tests for receipt field extraction."""
+
+from __future__ import annotations
+
+from src.extraction.receipt import ReceiptExtractor
+from src.ocr.result import OCRDocumentResult, OCRPageResult, OCRSpan
+
+
+def _bbox(
+    x_min: float,
+    y_min: float,
+    x_max: float,
+    y_max: float,
+) -> list[tuple[float, float]]:
+    return [
+        (x_min, y_min),
+        (x_max, y_min),
+        (x_max, y_max),
+        (x_min, y_max),
+    ]
+
+
+def _span(
+    text: str,
+    x_min: float,
+    y_min: float,
+    x_max: float,
+    y_max: float,
+) -> OCRSpan:
+    return OCRSpan(
+        text=text,
+        confidence=0.95,
+        bbox=_bbox(x_min, y_min, x_max, y_max),
+    )
+
+
+def _document(
+    spans: list[OCRSpan],
+    *,
+    full_text: str | None = None,
+    width: int = 1000,
+    height: int = 1400,
+) -> OCRDocumentResult:
+    page = OCRPageResult(
+        page_number=1,
+        full_text=full_text if full_text is not None else "\n".join(span.text for span in spans),
+        spans=spans,
+        avg_confidence=0.95 if spans else None,
+        engine_name="test",
+        width=width,
+        height=height,
+    )
+    return OCRDocumentResult(pages=[page])
+
+
+def test_extract_returns_expected_fields_for_structured_receipt() -> None:
+    extractor = ReceiptExtractor()
+    ocr_result = _document(
+        [
+            _span("Invoice", 20, 10, 220, 30),
+            _span("ACME CLINIC", 20, 40, 260, 60),
+            _span("Claimant Name", 20, 100, 220, 120),
+            _span("Jane Doe", 260, 100, 380, 120),
+            _span("Claimant Address", 20, 140, 240, 160),
+            _span("123 Main St", 260, 140, 420, 160),
+            _span("Date of Birth", 20, 180, 220, 200),
+            _span("01/02/1990", 260, 180, 380, 200),
+            _span("GST", 20, 220, 80, 240),
+            _span("1.23", 260, 220, 320, 240),
+            _span("Total Amount Paid", 20, 260, 260, 280),
+            _span("$45.67", 300, 260, 380, 280),
+        ]
+    )
+
+    extracted = extractor.extract(ocr_result)
+
+    assert extracted == {
+        "claimant_name": "Jane Doe",
+        "claimant_address": "123 Main St",
+        "claimant_date_of_birth": "01/02/1990",
+        "provider_name": "ACME CLINIC",
+        "tax_amount": "1.23",
+        "total_amount": "$45.67",
+    }
+
+
+def test_extract_claimant_address_uses_below_fallback_with_extended_distance() -> None:
+    extractor = ReceiptExtractor()
+    ocr_result = _document(
+        [
+            _span("Receipt", 20, 10, 140, 30),
+            _span("Sunrise Clinic", 20, 40, 220, 60),
+            _span("Claimant Address", 20, 200, 220, 220),
+            _span("Block 100, Unit 10", 20, 360, 340, 390),
+        ]
+    )
+
+    extracted = extractor.extract(ocr_result)
+
+    assert extracted["claimant_address"] == "Block 100, Unit 10"
+
+
+def test_extract_claimant_dob_falls_back_to_full_text_when_anchor_missing() -> None:
+    extractor = ReceiptExtractor()
+    ocr_result = _document(
+        [
+            _span("Tax Invoice", 20, 10, 220, 30),
+            _span("Wellness Clinic", 20, 40, 220, 60),
+        ],
+        full_text="Patient details\nDOB: 2024-07-15\nOther notes",
+    )
+
+    extracted = extractor.extract(ocr_result)
+
+    assert extracted["claimant_date_of_birth"] == "2024-07-15"
+
+
+def test_extract_returns_none_values_when_receipt_has_no_spans() -> None:
+    extractor = ReceiptExtractor()
+    extracted = extractor.extract(_document([], full_text=""))
+
+    assert extracted == {
+        "claimant_name": None,
+        "claimant_address": None,
+        "claimant_date_of_birth": None,
+        "provider_name": None,
+        "tax_amount": None,
+        "total_amount": None,
+    }
+
+
+def test_extract_provider_name_skips_ignored_header_lines() -> None:
+    extractor = ReceiptExtractor()
+    ocr_result = _document(
+        [
+            _span("Receipt", 20, 10, 140, 30),
+            _span("Tax Invoice", 20, 35, 220, 55),
+            _span("Sunrise Medical Centre", 20, 60, 320, 80),
+        ]
+    )
+
+    extracted = extractor.extract(ocr_result)
+
+    assert extracted["provider_name"] == "Sunrise Medical Centre"
+
+
+def test_extract_provider_name_checks_only_first_eight_top_spans() -> None:
+    extractor = ReceiptExtractor()
+    ignored = [
+        "receipt",
+        "invoice",
+        "gst",
+        "subtotal",
+        "total",
+        "tax invoice",
+        "receipt",
+        "total",
+    ]
+    spans = [
+        _span(text, 20, 20 + index * 20, 220, 35 + index * 20)
+        for index, text in enumerate(ignored)
+    ]
+    spans.append(_span("Ninth Clinic", 20, 200, 220, 220))
+    ocr_result = _document(spans)
+
+    extracted = extractor.extract(ocr_result)
+
+    assert extracted["provider_name"] is None
