@@ -1,0 +1,53 @@
+min_score_threshold: 5
+
+classes:
+  receipt:
+    keywords:
+      tax invoice: 6
+      invoice: 3
+      gst: 4
+      subtotal: 4
+      sub-total: 4
+      total amount paid: 6
+      amount paid: 4
+      receipt: 3
+
+    regex:
+      - pattern: "\\bgst\\b"
+        weight: 3
+        label: "regex:gst"
+
+      - pattern: "\\bsubtotal\\b|\\bsub-total\\b"
+        weight: 3
+        label: "regex:subtotal"
+
+      - pattern: "\\b\\d+\\.\\d{2}\\b"
+        weight: 1
+        label: "regex:money"
+
+  medical_certificate:
+    keywords:
+      medical certificate: 8
+      digital medical certificate: 8
+      mc: 2
+      fit for: 3
+      period of: 2
+      hospital/clinic: 4
+
+    regex:
+      - pattern: "\\bmedical certificate\\b"
+        weight: 6
+        label: "regex:mc"
+
+  referral_letter:
+    keywords:
+      referral: 6
+      referred: 5
+      dear doctor: 5
+      dear dr: 4
+      yours sincerely: 3
+
+    regex:
+      - pattern: "\\brefer(?:ral|red)?\\b"
+        weight: 5
+        label: "regex:referral"

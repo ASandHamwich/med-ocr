@@ -1,0 +1,217 @@
+from dataclasses import dataclass
+from pathlib import Path
+import re
+from typing import Any
+from src.ocr.result import OCRDocumentResult
+
+from src.utils.config import load_yaml_config
+
+
+@dataclass
+class ClassificationResult:
+    """Classification outcome with predicted type, scores, and matched signals."""
+
+    document_type: str | None
+    scores: dict[str, int]
+    matched_features: dict[str, list[str]]
+
+
+class DocumentClassifier:
+    """
+    Rule-based document classifier driven by YAML configuration.
+    """
+
+    def __init__(self, config: dict[str, Any]):
+        """
+        Initialize a rule-based document classifier.
+
+        Args:
+            config (dict[str, Any]): Classifier config mapping loaded from YAML.
+            min_score_threshold (int): Minimum score required to return a class.
+        """
+        self.config = config
+        self.min_score_threshold = self.config["min_score_threshold"]
+        self._validate_config()
+
+    def classify(self, ocr_result: OCRDocumentResult) -> ClassificationResult:
+        """
+        Classify a document using OCR output.
+
+        Args:
+            ocr_result (OCRDocumentResult): OCR result containing document text.
+
+        Returns:
+            ClassificationResult: Predicted class, class scores, and matched features.
+        """
+        text = self._normalize_text(ocr_result.full_text)
+
+        scores: dict[str, int] = {}
+        matched_features: dict[str, list[str]] = {}
+        
+
+        for doc_type, rules in self.config["classes"].items():
+            scores[doc_type] = 0
+            matched_features[doc_type] = []
+
+            # Keyword scoring
+            for keyword, weight in rules.get("keywords", {}).items():
+                if keyword.lower() in text:
+                    scores[doc_type] += int(weight)
+                    matched_features[doc_type].append(f"kw:{keyword}")
+
+            # Regex scoring
+            for rule in rules.get("regex", []):
+                pattern = rule["pattern"]
+                weight = int(rule["weight"])
+                label = rule.get("label", f"regex:{pattern}")
+
+                if re.search(pattern, text, flags=re.IGNORECASE):
+                    scores[doc_type] += weight
+                    matched_features[doc_type].append(label)
+
+        # Optional heuristics
+        self._apply_heuristics(text, scores, matched_features)
+
+        # Computing scores
+        best_type = max(scores, key=scores.get)
+        best_score = scores[best_type]
+
+        # If minimum threshold cannot be met
+        if best_score < self.min_score_threshold:
+            return ClassificationResult(
+                document_type=None,
+                scores=scores,
+                matched_features=matched_features,
+            )
+
+        return ClassificationResult(
+            document_type=best_type,
+            scores=scores,
+            matched_features=matched_features,
+        )
+
+    def _apply_heuristics(
+        self,
+        text: str,
+        scores: dict[str, int],
+        matched_features: dict[str, list[str]],
+    ) -> None:
+        """
+        Additional lightweight heuristic boosts. 
+
+        Args:
+            text (str): Normalized OCR text.
+            scores (dict[str, int]): Mutable class score mapping.
+            matched_features (dict[str, list[str]]): Mutable matched-feature mapping.
+
+        Returns:
+            None
+        """
+
+        # Receipt-like documents tend to contain multiple currency-formatted amounts.
+        money_hits = len(re.findall(r"\b\d+\.\d{2}\b", text))
+        if money_hits >= 3 and "receipt" in scores:
+            scores["receipt"] += 3
+            matched_features["receipt"].append("heuristic:many_money_values")
+
+        # Long narrative text with referral terms is characteristic of referral letters.
+        if (
+            len(text.split()) > 80
+            and re.search(r"\brefer(?:ral|red)?\b", text)
+            and "referral_letter" in scores
+        ):
+            scores["referral_letter"] += 3
+            matched_features["referral_letter"].append("heuristic:long_referral_prose")
+
+        # Strong co-occurrence cue for medical certificate documents.
+        if (
+            "medical certificate" in text
+            and "hospital/clinic" in text
+            and "medical_certificate" in scores
+        ):
+            scores["medical_certificate"] += 4
+            matched_features["medical_certificate"].append("heuristic:strong_mc_pair")
+
+        # Invoice + GST often indicates receipt/invoice-style billing text.
+        if "invoice" in text and "gst" in text and "receipt" in scores:
+            scores["receipt"] += 4
+            matched_features["receipt"].append("heuristic:invoice_plus_gst")
+
+    def _validate_config(self) -> None:
+        """
+        Validate classifier configuration structure and required fields.
+
+        Args:
+            None
+
+        Returns:
+            None
+
+        Raises:
+            ValueError: If config is missing required keys or contains invalid types.
+        """
+        if "classes" not in self.config:
+            raise ValueError(
+                "Classifier config must contain a top-level 'classes' key."
+            )
+
+        if not isinstance(self.config["classes"], dict) or not self.config["classes"]:
+            raise ValueError("'classes' must be a non-empty dictionary.")
+
+        for doc_type, rules in self.config["classes"].items():
+            if not isinstance(rules, dict):
+                raise ValueError(f"Rules for class '{doc_type}' must be a dictionary.")
+
+            keywords = rules.get("keywords", {})
+            regex_rules = rules.get("regex", [])
+
+            if keywords and not isinstance(keywords, dict):
+                raise ValueError(
+                    f"'keywords' for class '{doc_type}' must be a dictionary."
+                )
+
+            if regex_rules and not isinstance(regex_rules, list):
+                raise ValueError(f"'regex' for class '{doc_type}' must be a list.")
+
+            for rule in regex_rules:
+                if "pattern" not in rule or "weight" not in rule:
+                    raise ValueError(
+                        f"Each regex rule for class '{doc_type}' must contain "
+                        "'pattern' and 'weight'."
+                    )
+
+    @staticmethod
+    def _normalize_text(text: str) -> str:
+        """
+        Normalize OCR text for rule matching.
+
+        Args:
+            text (str): Raw OCR text.
+
+        Returns:
+            str: Lowercased text with collapsed whitespace.
+        """
+        text = text.lower()
+        text = re.sub(r"[ \t]+", " ", text)
+        text = re.sub(r"\n+", "\n", text)
+        return text.strip()
+
+
+def build_document_classifier(
+    config_path: str | Path,
+) -> DocumentClassifier:
+    """
+    Build a document classifier from YAML configuration.
+
+    Args:
+        config_path (str | Path): Path to classifier YAML config.
+
+    Returns:
+        DocumentClassifier: Configured classifier instance.
+
+    Raises:
+        FileNotFoundError: If the config file does not exist.
+        ValueError: If the config payload is invalid.
+    """
+    config = load_yaml_config(config_path)
+    return DocumentClassifier(config=config)
