@@ -1,17 +1,16 @@
 """Span lookup and proximity query helpers for OCR outputs."""
 
-from typing import Iterable
-
+from src.ocr.result import OCRSpan, OCRDocumentResult
 from src.extraction.helpers.geometry import bbox_bounds, bbox_center
 from src.extraction.helpers.text_parsing import normalize_text
 
 
-def find_spans_containing(spans: Iterable, keyword: str) -> list:
+def find_spans_containing(spans: list[OCRSpan], keyword: str) -> list:
     """
     Find spans whose text contains the keyword after text normalization.
 
     Args:
-        spans (Iterable): Iterable of OCR span-like objects with a `text` field.
+        spans (list[OCRSpan]): List of OCR span-like objects with a text field.
         keyword (str): Keyword to search for.
 
     Returns:
@@ -26,24 +25,24 @@ def find_spans_containing(spans: Iterable, keyword: str) -> list:
 
 
 def spans_right_of(
-    anchor_span,
-    spans: Iterable,
+    anchor_span: OCRSpan,
+    spans: list[OCRSpan],
     max_dx: float = 500.0,
     y_tolerance: float = 20.0,
-) -> list:
+) -> list[OCRSpan]:
     """
     Return spans located to the right of an anchor span on a similar line.
 
     Only spans within `max_dx` horizontal distance and `y_tolerance` vertical distance from the anchor are returned.
 
     Args:
-        anchor_span: Anchor OCR span-like object with a `bbox` field.
-        spans (Iterable): Candidate span-like objects.
+        anchor_span (OCRSpan): Anchor OCR span-like object with a `bbox` field.
+        spans (list[OCRSpan]): Candidate span-like objects.
         max_dx (float): Maximum horizontal distance from the anchor's right edge.
         y_tolerance (float): Maximum vertical center difference to be considered same line.
 
     Returns:
-        list: Candidate spans sorted left-to-right by x-min.
+        list[OCRSpan]: Candidate spans sorted left-to-right by x-min.
     """
     if anchor_span.bbox is None:
         return []
@@ -70,19 +69,19 @@ def spans_right_of(
 
 
 def spans_below(
-    anchor_span,
-    spans: Iterable,
+    anchor_span: OCRSpan,
+    spans: list[OCRSpan],
     max_dy: float = 120.0,
     x_overlap_tolerance: float = 80.0,
-) -> list:
+) -> list[OCRSpan]:
     """
     Return spans located below an anchor span with approximate x-overlap.
 
     Candidates must start below the anchor and remain within `max_dy`.
 
     Args:
-        anchor_span: Anchor OCR span-like object with a `bbox` field.
-        spans (Iterable): Candidate span-like objects.
+        anchor_span (OCRSpan): Anchor OCR span-like object with a `bbox` field.
+        spans (list[OCRSpan]): Candidate span-like objects.
         max_dy (float): Maximum vertical gap from the anchor's bottom edge.
         x_overlap_tolerance (float): Allowed x-axis overlap slack for column matching.
 
@@ -114,8 +113,8 @@ def spans_below(
 
 
 def nearest_right_text(
-    anchor_span,
-    spans: Iterable,
+    anchor_span: OCRSpan,
+    spans: list[OCRSpan],
     max_dx: float = 500.0,
     y_tolerance: float = 20.0,
 ) -> str | None:
@@ -123,8 +122,8 @@ def nearest_right_text(
     Join text from right-side candidate spans, or return `None` if missing.
 
     Args:
-        anchor_span: Anchor OCR span-like object.
-        spans (Iterable): Candidate span-like objects.
+        anchor_span (OCRSpan): Anchor OCR span-like object.
+        spans (list[OCRSpan]): Candidate span-like objects.
         max_dx (float): Maximum horizontal distance for right-side candidates.
         y_tolerance (float): Vertical center tolerance for same-line matching.
 
@@ -140,8 +139,8 @@ def nearest_right_text(
 
 
 def nearest_below_text(
-    anchor_span,
-    spans: Iterable,
+    anchor_span: OCRSpan,
+    spans: list[OCRSpan],
     max_dy: float = 120.0,
     x_overlap_tolerance: float = 80.0,
 ) -> str | None:
@@ -149,8 +148,8 @@ def nearest_below_text(
     Join text from below-anchor candidate spans, or return `None` if missing.
 
     Args:
-        anchor_span: Anchor OCR span-like object.
-        spans (Iterable): Candidate span-like objects.
+        anchor_span (OCRSpan): Anchor OCR span-like object.
+        spans (list[OCRSpan]): Candidate span-like objects.
         max_dy (float): Maximum vertical distance below the anchor.
         x_overlap_tolerance (float): Allowed x-overlap slack for candidate matching.
 
@@ -168,15 +167,15 @@ def nearest_below_text(
     return " ".join(span.text.strip() for span in candidates if span.text.strip()) or None
 
 
-def collect_all_spans(ocr_document_result) -> list:
+def collect_all_spans(ocr_document_result: OCRDocumentResult) -> list[OCRSpan]:
     """
     Flatten all page-level spans from an OCR document result into one list.
 
     Args:
-        ocr_document_result: OCR document object exposing `.pages[*].spans`.
+        ocr_document_result (OCRDocumentResult): OCR document object exposing `.pages[*].spans`.
 
     Returns:
-        list: Flat list of all spans across pages.
+        list[OCRSpan]: Flat list of all spans across pages.
     """
     spans = []
     for page in ocr_document_result.pages:
@@ -184,18 +183,18 @@ def collect_all_spans(ocr_document_result) -> list:
     return spans
 
 
-def find_best_anchor(spans: Iterable, keywords: list[str]):
+def find_best_anchor(spans: list[OCRSpan], keywords: list[str]) -> OCRSpan | None:
     """
     Return the most specific anchor span matching any keyword.
 
     Specificity is approximated by longest normalized matched text.
 
     Args:
-        spans (Iterable): Iterable of OCR span-like objects.
+        spans (list[OCRSpan]): List of OCR span-like objects.
         keywords (list[str]): Ordered/desired anchor keywords to search for.
 
     Returns:
-        Any | None: Best matching span object, or `None` if no keyword match exists.
+        OCRSpan | None: Best matching span object, or `None` if no keyword match exists.
     """
     keyword_hits = []
     for keyword in keywords:

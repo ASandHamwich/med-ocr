@@ -1,6 +1,7 @@
 """Geometry helpers for OCR span bounding boxes."""
 
 from typing import Iterable
+from src.ocr.result import OCRSpan
 
 
 def bbox_center(bbox: list[tuple[float, float]]) -> tuple[float, float]:
@@ -54,15 +55,15 @@ def is_same_line(
     return abs(y1 - y2) <= y_tolerance
 
 
-def topmost_span(spans: Iterable):
+def topmost_span(spans: list[OCRSpan]) -> OCRSpan | None:
     """
     Return the span nearest to the top of the page, ignoring spans without bbox.
 
     Args:
-        spans (Iterable): Iterable of OCR span-like objects.
+        spans (list[OCRSpan]): List of OCR span-like objects.
 
     Returns:
-        Any | None: Topmost span object by y-min, or `None` if no bbox is available.
+        OCRSpan | None: Topmost span object by y-min, or `None` if no bbox is available.
     """
     spans = [span for span in spans if span.bbox is not None]
     if not spans:
@@ -70,12 +71,12 @@ def topmost_span(spans: Iterable):
     return min(spans, key=lambda span: bbox_bounds(span.bbox)[1])
 
 
-def top_region_spans(spans: Iterable, page_height: float, ratio: float = 0.25) -> list:
+def top_region_spans(spans: list[OCRSpan], page_height: float, ratio: float = 0.25) -> list:
     """
     Return spans whose top edge lies in the top `ratio` region of the page.
 
     Args:
-        spans (Iterable): Iterable of OCR span-like objects.
+        spans (list[OCRSpan]): List of OCR span-like objects.
         page_height (float): Full page height in pixels/units.
         ratio (float): Fraction of page height defining the top region.
 
