@@ -1,6 +1,3 @@
-"""Geometry helpers for OCR span bounding boxes."""
-
-from typing import Iterable
 from src.ocr.result import OCRSpan
 
 
@@ -90,18 +87,18 @@ def top_region_spans(spans: list[OCRSpan], page_height: float, ratio: float = 0.
 
 
 def bottom_region_spans(
-    spans: Iterable, page_height: float, ratio: float = 0.25
-) -> list:
+    spans: list[OCRSpan], page_height: float, ratio: float = 0.25
+) -> list[OCRSpan]:
     """
     Return spans whose top edge lies in the bottom `ratio` region of the page.
 
     Args:
-        spans (Iterable): Iterable of OCR span-like objects.
+        spans (list[OCRSpan]): List of OCR span-like objects.
         page_height (float): Full page height in pixels/units.
         ratio (float): Fraction of page height defining the bottom region.
 
     Returns:
-        list: Spans whose y-min is within the bottom region cutoff.
+        list[OCRSpan]: Spans whose y-min is within the bottom region cutoff.
     """
     cutoff = page_height * (1 - ratio)
     return [
