@@ -139,11 +139,11 @@ class PaddleOCREngine(OCREngine):
         Returns:
             OCRPageResult: Structured OCR output for the page.
         """
-        logger.debug("Running page through PaddleOCR...")
+        logger.info("Running page through PaddleOCR...")
 
         arr = ensure_three_channel(pil_to_np(image))
         raw = self.ocr.predict(arr, **self.ocr_kwargs)
-        logger.debug("PaddleOCR complete.")
+        logger.info("PaddleOCR complete.")
         spans: list[OCRSpan] = []
 
         if raw and raw[0]:
@@ -215,6 +215,11 @@ class PaddleOCREngine(OCREngine):
             sum(span.confidence for span in spans if span.confidence is not None) / len(spans)
             if spans else None
         )
+
+        logger.debug(f"OCR Full Text: {full_text}")
+        logger.debug(f"Average Confidence: {avg_confidence}")
+        logger.debug(f"Spans: {str(spans)}")
+
 
         return OCRPageResult(
             page_number=page_number,

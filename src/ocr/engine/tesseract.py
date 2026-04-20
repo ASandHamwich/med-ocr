@@ -9,8 +9,10 @@ from src.ocr.engine.base import OCREngine
 from src.ocr.result import OCRPageResult, OCRSpan
 from src.utils.config import load_yaml_config
 from src.utils.image_handling import pil_to_np
+from src.utils.logger import get_logger
 
 DEFAULT_OCR_CONFIG_PATH = Path("config/ocr.yaml")
+logger = get_logger(__name__)
 
 
 def _load_tesseract_config_from_yaml(config_path: str | Path) -> dict[str, Any]:
@@ -130,6 +132,7 @@ class TesseractOCREngine(OCREngine):
         Returns:
             OCRPageResult: Standardised result from OCR.
         """
+        logger.info("Running page through Tesseract OCR...")
         config = self._construct_args()
 
         call_kwargs = {
@@ -140,6 +143,7 @@ class TesseractOCREngine(OCREngine):
         }
 
         data = pytesseract.image_to_data(pil_to_np(image), **call_kwargs)
+        logger.info("Tesseract OCR complete.")
 
         spans: list[OCRSpan] = []
 
@@ -175,6 +179,10 @@ class TesseractOCREngine(OCREngine):
         full_text = "\n".join(span.text for span in spans)
         confidences = [s.confidence for s in spans if s.confidence is not None]
         avg_confidence = sum(confidences) / len(confidences) if confidences else None
+
+        logger.debug(f"OCR Full Text: {full_text}")
+        logger.debug(f"Average Confidence: {avg_confidence}")
+        logger.debug(f"Spans: {str(spans)}")
 
         return OCRPageResult(
             page_number=page_number,
