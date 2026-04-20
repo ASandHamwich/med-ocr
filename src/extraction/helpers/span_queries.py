@@ -187,22 +187,21 @@ def find_best_anchor(spans: list[OCRSpan], keywords: list[str]) -> OCRSpan | Non
     """
     Return the most specific anchor span matching any keyword.
 
-    Specificity is approximated by longest normalized matched text.
+    Keywords are tried in order; the first keyword that yields any hit wins.
+    Among hits for the same keyword, the span with the shortest normalized text is preferred.
+    Shorter label spans are less likely to be value spans that happen to contain the keyword as a substring.
 
     Args:
         spans (list[OCRSpan]): List of OCR span-like objects.
-        keywords (list[str]): Ordered/desired anchor keywords to search for.
+        keywords (list[str]): Anchor keywords in priority order (most specific first).
 
     Returns:
         OCRSpan | None: Best matching span object, or `None` if no keyword match exists.
     """
-    keyword_hits = []
     for keyword in keywords:
-        keyword_hits.extend(find_spans_containing(spans, keyword))
+        hits = find_spans_containing(spans, keyword)
+        if hits:
+            hits.sort(key=lambda span: len(normalize_text(span.text)))
+            return hits[0]
 
-    if not keyword_hits:
-        return None
-
-    # Prefer the longest matching anchor text; often the most specific label.
-    keyword_hits.sort(key=lambda span: len(normalize_text(span.text)), reverse=True)
-    return keyword_hits[0]
+    return None

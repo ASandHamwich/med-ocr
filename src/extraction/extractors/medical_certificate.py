@@ -16,6 +16,11 @@ class MedicalCertificateExtractor(BaseExtractor):
 
     document_type = "medical_certificate"
 
+    _INLINE_LABEL_RE = re.compile(
+        r"^(?:claimant\s+name|patient\s+name|name)\s*[:\-]\s*",
+        flags=re.IGNORECASE,
+    )
+
     def extract(self, ocr_result: OCRDocumentResult) -> dict[str, str | None]:
         """
         Extract target medical-certificate fields from an OCR document result.
@@ -38,8 +43,8 @@ class MedicalCertificateExtractor(BaseExtractor):
             "diagnosis_name": self._extract_diagnosis_name(spans),
             "discharge_date_time": self._extract_discharge_date(spans, full_text),
             "icd_code": self._extract_icd_code(spans, full_text),
-            "provider_name": self._extract_provider_name(ocr_result),
-            "submission_date_time": self._extract_submission_date(spans, full_text),
+            "provider_name": self._extract_provider_name(spans),
+            "submission_date_time": self._extract_submission_date(spans),
             "date_of_mc": self._extract_date_of_mc(spans, full_text),
             "mc_days": self._extract_mc_days(full_text),
         }
@@ -48,18 +53,25 @@ class MedicalCertificateExtractor(BaseExtractor):
         """
         Extract claimant name using name-related anchor labels.
 
+        Tries to strip inline label prefixes (e.g. "NAME: JOHN DOE" → "JOHN DOE")
+        before falling back to spatial neighbour lookup.
+
         Args:
             spans (list[OCRSpan]): OCR spans from the document.
 
         Returns:
             str | None: Claimant name text if found, else `None`.
         """
-        anchor = find_best_anchor(spans, ["claimant name", "patient name", "name"])
-        return (
-            nearest_right_text(anchor, spans) or nearest_below_text(anchor, spans)
-            if anchor
-            else None
-        )
+        # "name:" (with colon) matches "NAME: JOHN DOE" but not "NAME/DESIGNATION/MCR NO".
+        anchor = find_best_anchor(spans, ["patient name", "claimant name", "name:"])
+        if not anchor:
+            return None
+
+        inline = self._INLINE_LABEL_RE.sub("", anchor.text).strip()
+        if inline:
+            return inline
+
+        return nearest_right_text(anchor, spans) or nearest_below_text(anchor, spans)
 
     def _extract_claimant_address(self, spans: list[OCRSpan]) -> str | None:
         """
@@ -126,19 +138,17 @@ class MedicalCertificateExtractor(BaseExtractor):
     def _extract_discharge_date(
         self,
         spans: list[OCRSpan],
-        _full_text: str,
     ) -> str | None:
         """
         Extract discharge date from discharge-related anchor labels.
 
         Args:
             spans (list[OCRSpan]): OCR spans from the document.
-            _full_text (str): Full OCR text (unused by this helper).
 
         Returns:
             str | None: Discharge date token if found, else `None`.
         """
-        anchor = find_best_anchor(spans, ["discharge date", "discharge"])
+        anchor = find_best_anchor(spans, ["discharged on", "discharge date", "discharge"])
         if anchor:
             text = (
                 nearest_right_text(anchor, spans)
@@ -151,14 +161,12 @@ class MedicalCertificateExtractor(BaseExtractor):
     def _extract_icd_code(
         self,
         spans: list[OCRSpan],
-        _full_text: str,
     ) -> str | None:
         """
         Extract ICD code using ICD-related anchor labels.
 
         Args:
             spans (list[OCRSpan]): OCR spans from the document.
-            _full_text (str): Full OCR text (unused by this helper).
 
         Returns:
             str | None: ICD code text if found, else `None`.
@@ -170,42 +178,36 @@ class MedicalCertificateExtractor(BaseExtractor):
             else None
         )
 
-    def _extract_provider_name(self, ocr_result: OCRDocumentResult) -> str | None:
+    def _extract_provider_name(self, spans: list[OCRSpan]) -> str | None:
         """
-        Extract provider name from the first non-title span on the first page.
+        Extract provider name using the HOSPITAL/CLINIC anchor label.
 
         Args:
-            ocr_result (OCRDocumentResult): OCR document result containing page spans.
+            spans (list[OCRSpan]): OCR spans from the document.
 
         Returns:
             str | None: Provider name text if found, else `None`.
         """
-        if not ocr_result.pages:
-            return None
-
-        first_page = ocr_result.pages[0]
-        for span in first_page.spans[:10]:
-            if "medical certificate" not in span.text.lower():
-                return span.text.strip()
+        anchor = find_best_anchor(spans, ["hospital/clinic", "hospital", "clinic"])
+        if anchor:
+            # Provider name is always in the row below the label. Spans to the
+            # right on the same line are sibling column headers (e.g. "WARD"),
+            # not the clinic name, so skip nearest_right_text entirely.
+            return nearest_below_text(anchor, spans)
         return None
 
-    def _extract_submission_date(
-        self,
-        spans: list[OCRSpan],
-        full_text: str,
-    ) -> str | None:
+    def _extract_submission_date(self, spans: list[OCRSpan]) -> str | None:
         """
-        Extract submission/admission date from anchors or fallback full text.
+        Extract submission/admission date from anchor labels only.
 
         Args:
             spans (list[OCRSpan]): OCR spans from the document.
-            full_text (str): Full OCR text for fallback date matching.
 
         Returns:
             str | None: Submission/admission date token if found, else `None`.
         """
         anchor = find_best_anchor(
-            spans, ["submission date", "admission date", "admission"]
+            spans, ["admitted on", "submission date", "admission date", "admission"]
         )
         if anchor:
             text = (
@@ -214,7 +216,7 @@ class MedicalCertificateExtractor(BaseExtractor):
                 or ""
             )
             return extract_date_from_text(text)
-        return extract_date_from_text(full_text)
+        return None
 
     def _extract_date_of_mc(
         self,
@@ -222,7 +224,7 @@ class MedicalCertificateExtractor(BaseExtractor):
         full_text: str,
     ) -> str | None:
         """
-        Extract date-of-MC from anchors or fallback full text.
+        Extract date-of-MC from the DATE anchor near the provider signature block.
 
         Args:
             spans (list[OCRSpan]): OCR spans from the document.
@@ -231,11 +233,11 @@ class MedicalCertificateExtractor(BaseExtractor):
         Returns:
             str | None: Date-of-MC token if found, else `None`.
         """
-        anchor = find_best_anchor(spans, ["date of mc", "medical certificate date"])
+        anchor = find_best_anchor(spans, ["date of mc", "medical certificate date", "date"])
         if anchor:
             text = (
                 nearest_right_text(anchor, spans)
-                or nearest_below_text(anchor, spans)
+                or nearest_below_text(anchor, spans, x_overlap_tolerance=150.0)
                 or ""
             )
             date = extract_date_from_text(text)

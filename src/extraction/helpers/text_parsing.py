@@ -47,6 +47,13 @@ def extract_date_from_text(text: str) -> str | None:
     """
     Extract the first matching date token from supported common formats.
 
+    Supported formats:
+        - DD/MM/YYYY
+        - DD-MM-YYYY
+        - YYYY-MM-DD
+        - DD/MM/YY
+        - DD-Mon-YYYY  (e.g. 30-Nov-2022)  
+
     Args:
         text (str): Source text to scan.
 
@@ -61,10 +68,11 @@ def extract_date_from_text(text: str) -> str | None:
         r"\b\d{2}-\d{2}-\d{4}\b",
         r"\b\d{4}-\d{2}-\d{2}\b",
         r"\b\d{2}/\d{2}/\d{2}\b",
+        r"\b\d{2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{4}\b",
     ]
 
     for pattern in patterns:
-        match = re.search(pattern, text)
+        match = re.search(pattern, text, flags=re.IGNORECASE)
         if match:
             return match.group(0)
 
