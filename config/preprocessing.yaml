@@ -1,9 +1,9 @@
 preprocessing:
-  grayscale: true 
-  contrast: true
+  grayscale: false 
+  contrast: false
   denoise: false
-  deskew: check
-  binarize: check
+  deskew: false
+  binarize: false
 
 thresholds:
   skew_abs: 2.0
