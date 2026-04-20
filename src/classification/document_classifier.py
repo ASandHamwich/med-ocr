@@ -5,7 +5,9 @@ from typing import Any
 from src.ocr.result import OCRDocumentResult
 
 from src.utils.config import load_yaml_config
+from src.utils.logger import get_logger
 
+logger = get_logger(__name__)
 
 @dataclass
 class ClassificationResult:
@@ -48,18 +50,21 @@ class DocumentClassifier:
         scores: dict[str, int] = {}
         matched_features: dict[str, list[str]] = {}
         
-
+        logger.info("Classifying document...")
         for doc_type, rules in self.config["classes"].items():
             scores[doc_type] = 0
             matched_features[doc_type] = []
 
             # Keyword scoring
+            logger.debug("Classifier: Scoring by keyword.")
             for keyword, weight in rules.get("keywords", {}).items():
                 if keyword.lower() in text:
                     scores[doc_type] += int(weight)
                     matched_features[doc_type].append(f"kw:{keyword}")
+                    logger.debug(f"Keyword Classification | {keyword} for {weight}")
 
             # Regex scoring
+            logger.debug("Classifier: Scoring by pattern.")
             for rule in rules.get("regex", []):
                 pattern = rule["pattern"]
                 weight = int(rule["weight"])
@@ -68,13 +73,16 @@ class DocumentClassifier:
                 if re.search(pattern, text, flags=re.IGNORECASE):
                     scores[doc_type] += weight
                     matched_features[doc_type].append(label)
+                    logger.debug(f"Pattern Classification | {pattern}, {label} for {weight}")
 
         # Optional heuristics
+        logger.debug("Classifier: Scoring by additional heuristics.")
         self._apply_heuristics(text, scores, matched_features)
 
         # Computing scores
         best_type = max(scores, key=scores.get)
         best_score = scores[best_type]
+        logger.info(f"Classification | Best Score: {best_score} ({best_type})")
 
         # If minimum threshold cannot be met
         if best_score < self.min_score_threshold:
@@ -113,6 +121,7 @@ class DocumentClassifier:
         if money_hits >= 3 and "receipt" in scores:
             scores["receipt"] += 3
             matched_features["receipt"].append("heuristic:many_money_values")
+            logger.debug("Heuristics | Found currency formatted amounts.")
 
         # Long narrative text with referral terms is characteristic of referral letters.
         if (
@@ -122,6 +131,7 @@ class DocumentClassifier:
         ):
             scores["referral_letter"] += 3
             matched_features["referral_letter"].append("heuristic:long_referral_prose")
+            logger.debug("Heuristics | Found long narrative text.")
 
         # Strong co-occurrence cue for medical certificate documents.
         if (
@@ -131,11 +141,14 @@ class DocumentClassifier:
         ):
             scores["medical_certificate"] += 4
             matched_features["medical_certificate"].append("heuristic:strong_mc_pair")
+            logger.debug("Heuristics | Found references to MC + hospital/clinic.")
 
         # Invoice + GST often indicates receipt/invoice-style billing text.
         if "invoice" in text and "gst" in text and "receipt" in scores:
             scores["receipt"] += 4
             matched_features["receipt"].append("heuristic:invoice_plus_gst")
+            logger.debug("Heuristics | Found GST in text.")
+
 
     def _validate_config(self) -> None:
         """
