@@ -56,7 +56,6 @@ class DocumentClassifier:
             matched_features[doc_type] = []
 
             # Keyword scoring
-            logger.debug("Classifier: Scoring by keyword.")
             for keyword, weight in rules.get("keywords", {}).items():
                 if keyword.lower() in text:
                     scores[doc_type] += int(weight)
@@ -64,7 +63,6 @@ class DocumentClassifier:
                     logger.debug(f"Keyword Classification | {keyword} for {weight}")
 
             # Regex scoring
-            logger.debug("Classifier: Scoring by pattern.")
             for rule in rules.get("regex", []):
                 pattern = rule["pattern"]
                 weight = int(rule["weight"])
