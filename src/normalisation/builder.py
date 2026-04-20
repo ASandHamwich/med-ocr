@@ -1,6 +1,6 @@
 """Builders that map extracted raw fields into normalized API responses."""
 
-from normalisation.helper import (
+from src.normalisation.helper import (
     normalize_date,
     normalize_int,
     normalize_money_to_int,
