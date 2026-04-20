@@ -3,6 +3,7 @@ from typing import Any
 from PIL import Image
 from paddleocr import PaddleOCR
 from src.ocr.engine.base import OCREngine
+from src.ocr.line_reconstruction import reconstruct_lines_from_spans
 from src.ocr.result import OCRPageResult, OCRSpan
 from src.utils.config import load_yaml_config
 from src.utils.image_handling import ensure_three_channel, pil_to_np
@@ -220,13 +221,15 @@ class PaddleOCREngine(OCREngine):
         logger.debug(f"Average Confidence: {avg_confidence}")
         logger.debug(f"Spans: {str(spans)}")
 
-
-        return OCRPageResult(
+        page_result = OCRPageResult(
             page_number=page_number,
             full_text=full_text,
             spans=spans,
+            lines=reconstruct_lines_from_spans(spans, page_number=page_number),
             avg_confidence=avg_confidence,
             engine_name=self.name,
             width=image.size[0],
             height=image.size[1],
         )
+        logger.debug(f"Lines: {str(page_result.lines)}")
+        return page_result

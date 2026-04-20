@@ -1,6 +1,6 @@
 import re
 
-from src.ocr.result import OCRDocumentResult, OCRSpan
+from src.ocr.result import OCRDocumentResult, OCRLine, OCRSpan
 from src.extraction.extractors.base import BaseExtractor
 from src.extraction.helpers.span_queries import (
     collect_all_spans,
@@ -11,6 +11,7 @@ from src.extraction.helpers.span_queries import (
 from src.extraction.helpers.text_parsing import (
     extract_date_from_text,
     extract_money_from_text,
+    normalize_text,
 )
 
 
@@ -30,6 +31,7 @@ class ReceiptExtractor(BaseExtractor):
             dict[str, str | None]: Extracted field values keyed by canonical receipt field names.
         """
         spans = collect_all_spans(ocr_result)
+        lines = [line for page in ocr_result.pages for line in page.lines]
         full_text = ocr_result.full_text
 
         return {
@@ -39,8 +41,8 @@ class ReceiptExtractor(BaseExtractor):
                 spans, full_text
             ),
             "provider_name": self._extract_provider_name(ocr_result),
-            "tax_amount": self._extract_tax_amount(spans),
-            "total_amount": self._extract_total_amount(spans),
+            "tax_amount": self._extract_tax_amount(spans, lines),
+            "total_amount": self._extract_total_amount(spans, lines),
         }
 
     def _extract_provider_name(self, ocr_result: OCRDocumentResult) -> str | None:
@@ -80,16 +82,99 @@ class ReceiptExtractor(BaseExtractor):
 
         return None
 
-    def _extract_tax_amount(self, spans: list[OCRSpan]) -> str | None:
+    @staticmethod
+    def _line_contains_anchor(line: OCRLine, anchor: str) -> bool:
+        """
+        Check whether a normalized anchor phrase exists in the reconstructed line.
+
+        Args:
+            line (OCRLine): Reconstructed OCR line.
+            anchor (str): Anchor phrase to search for.
+
+        Returns:
+            bool: `True` if the anchor phrase is found.
+        """
+        return normalize_text(anchor) in normalize_text(line.text)
+
+    @staticmethod
+    def _extract_rightmost_money_from_line(line: OCRLine) -> str | None:
+        """
+        Extract the rightmost money-like token from spans in one line.
+
+        Args:
+            line (OCRLine): Reconstructed OCR line.
+
+        Returns:
+            str | None: Rightmost money token, or `None` if missing.
+        """
+        candidates: list[tuple[float, str]] = []
+        for span in line.spans:
+            money = extract_money_from_text(span.text)
+            if not money:
+                continue
+            if span.bbox is None:
+                continue
+            x_max = max(point[0] for point in span.bbox)
+            candidates.append((x_max, money))
+
+        if candidates:
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            return candidates[0][1]
+
+        return extract_money_from_text(line.text)
+
+    def _extract_amount_from_lines(
+        self,
+        lines: list[OCRLine],
+        anchors: list[str],
+    ) -> str | None:
+        """
+        Extract amount from the first anchor-matching line, preferring rightmost value.
+
+        Args:
+            lines (list[OCRLine]): Reconstructed lines across pages.
+            anchors (list[str]): Anchor phrases ordered by priority.
+
+        Returns:
+            str | None: Extracted amount token, or `None` if not found.
+        """
+        for anchor in anchors:
+            for line in lines:
+                if not self._line_contains_anchor(line, anchor):
+                    continue
+                amount = self._extract_rightmost_money_from_line(line)
+                if amount:
+                    return amount
+        return None
+
+    def _extract_tax_amount(
+        self,
+        spans: list[OCRSpan],
+        lines: list[OCRLine],
+    ) -> str | None:
         """
         Extract the tax amount near `gst` or `tax` anchor labels.
 
         Args:
             spans (list[OCRSpan]): OCR spans from the document.
+            lines (list[OCRLine]): Reconstructed OCR lines from the document.
 
         Returns:
             str | None: Parsed tax amount token, else `None`.
         """
+        line_value = self._extract_amount_from_lines(
+            lines,
+            [
+                "gst @",
+                "gst@",
+                "gst amount",
+                "tax amount",
+                "total gst",
+            ],
+        )
+        if line_value:
+            return line_value
+
         anchor = find_best_anchor(spans, ["gst", "tax"])
         if not anchor:
             return None
@@ -99,16 +184,33 @@ class ReceiptExtractor(BaseExtractor):
         )
         return extract_money_from_text(text)
 
-    def _extract_total_amount(self, spans: list[OCRSpan]) -> str | None:
+    def _extract_total_amount(
+        self,
+        spans: list[OCRSpan],
+        lines: list[OCRLine],
+    ) -> str | None:
         """
         Extract the total amount near total-related anchor labels.
 
         Args:
             spans (list[OCRSpan]): OCR spans from the document.
+            lines (list[OCRLine]): Reconstructed OCR lines from the document.
 
         Returns:
             str | None: Parsed total amount token, else `None`.
         """
+        line_value = self._extract_amount_from_lines(
+            lines,
+            [
+                "total amount paid",
+                "total charges after gst",
+                "amount paid",
+                "total amount",
+            ],
+        )
+        if line_value:
+            return line_value
+
         anchor = find_best_anchor(
             spans, ["total amount paid", "amount paid", "total amount", "total"]
         )

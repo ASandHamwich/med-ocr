@@ -3,54 +3,8 @@
 from __future__ import annotations
 
 from src.extraction.extractors.receipt import ReceiptExtractor
-from src.ocr.result import OCRDocumentResult, OCRPageResult, OCRSpan
-
-
-def _bbox(
-    x_min: float,
-    y_min: float,
-    x_max: float,
-    y_max: float,
-) -> list[tuple[float, float]]:
-    return [
-        (x_min, y_min),
-        (x_max, y_min),
-        (x_max, y_max),
-        (x_min, y_max),
-    ]
-
-
-def _span(
-    text: str,
-    x_min: float,
-    y_min: float,
-    x_max: float,
-    y_max: float,
-) -> OCRSpan:
-    return OCRSpan(
-        text=text,
-        confidence=0.95,
-        bbox=_bbox(x_min, y_min, x_max, y_max),
-    )
-
-
-def _document(
-    spans: list[OCRSpan],
-    *,
-    full_text: str | None = None,
-    width: int = 1000,
-    height: int = 1400,
-) -> OCRDocumentResult:
-    page = OCRPageResult(
-        page_number=1,
-        full_text=full_text if full_text is not None else "\n".join(span.text for span in spans),
-        spans=spans,
-        avg_confidence=0.95 if spans else None,
-        engine_name="test",
-        width=width,
-        height=height,
-    )
-    return OCRDocumentResult(pages=[page])
+from tests.helpers.ocr_result_factory import make_document_result as _document
+from tests.helpers.ocr_result_factory import make_span as _span
 
 
 def test_extract_returns_expected_fields_for_structured_receipt() -> None:
@@ -166,3 +120,28 @@ def test_extract_provider_name_checks_only_first_eight_top_spans() -> None:
     extracted = extractor.extract(ocr_result)
 
     assert extracted["provider_name"] is None
+
+
+def test_extract_uses_reconstructed_lines_for_split_tax_and_total_labels() -> None:
+    extractor = ReceiptExtractor()
+    ocr_result = _document(
+        [
+            _span("Tax Invoice", 20, 10, 220, 30),
+            _span("HEALTH CLINIC", 20, 40, 260, 60),
+            _span("GST REG NO", 20, 80, 180, 100),
+            _span("M123456789X", 260, 80, 430, 100),
+            _span("GST", 20, 130, 70, 150),
+            _span("@", 80, 130, 90, 150),
+            _span("8%", 100, 130, 130, 150),
+            _span("$1.23", 300, 130, 360, 150),
+            _span("TOTAL", 20, 170, 90, 190),
+            _span("AMOUNT", 100, 171, 190, 191),
+            _span("PAID", 200, 169, 260, 189),
+            _span("$45.67", 300, 170, 380, 190),
+        ]
+    )
+
+    extracted = extractor.extract(ocr_result)
+
+    assert extracted["tax_amount"] == "$1.23"
+    assert extracted["total_amount"] == "$45.67"

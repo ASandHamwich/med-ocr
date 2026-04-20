@@ -8,7 +8,7 @@ from src.extraction.helpers.span_queries import (
     nearest_below_text,
     nearest_right_text,
 )
-from src.extraction.helpers.text_parsing import extract_date_from_text
+from src.extraction.helpers.text_parsing import extract_date_from_text, normalize_text
 
 
 class MedicalCertificateExtractor(BaseExtractor):
@@ -41,10 +41,10 @@ class MedicalCertificateExtractor(BaseExtractor):
                 spans, full_text
             ),
             "diagnosis_name": self._extract_diagnosis_name(spans),
-            "discharge_date_time": self._extract_discharge_date(spans, full_text),
-            "icd_code": self._extract_icd_code(spans, full_text),
+            "discharge_date_time": self._extract_discharge_date(spans),
+            "icd_code": self._extract_icd_code(spans),
             "provider_name": self._extract_provider_name(spans),
-            "submission_date_time": self._extract_submission_date(spans),
+            "submission_date_time": self._extract_submission_date(spans, full_text),
             "date_of_mc": self._extract_date_of_mc(spans, full_text),
             "mc_days": self._extract_mc_days(full_text),
         }
@@ -68,7 +68,7 @@ class MedicalCertificateExtractor(BaseExtractor):
             return None
 
         inline = self._INLINE_LABEL_RE.sub("", anchor.text).strip()
-        if inline:
+        if inline and normalize_text(inline) != normalize_text(anchor.text):
             return inline
 
         return nearest_right_text(anchor, spans) or nearest_below_text(anchor, spans)
@@ -190,13 +190,31 @@ class MedicalCertificateExtractor(BaseExtractor):
         """
         anchor = find_best_anchor(spans, ["hospital/clinic", "hospital", "clinic"])
         if anchor:
-            # Provider name is always in the row below the label. Spans to the
-            # right on the same line are sibling column headers (e.g. "WARD"),
-            # not the clinic name, so skip nearest_right_text entirely.
-            return nearest_below_text(anchor, spans)
+            anchor_text_n = normalize_text(anchor.text)
+            if anchor_text_n in {"hospital/clinic", "hospital", "clinic"}:
+                # Header-style label; provider is usually immediately below.
+                below = nearest_below_text(anchor, spans)
+                if below:
+                    return below
+            elif anchor.text.strip():
+                # Value-like anchor ("General Hospital", "Sunrise Clinic").
+                return anchor.text.strip()
+
+        ignored_patterns = re.compile(
+            r"\b(medical certificate|certificate|date|diagnosis|address|claimant)\b",
+            flags=re.IGNORECASE,
+        )
+        for span in spans[:10]:
+            text = span.text.strip()
+            if text and not ignored_patterns.search(text):
+                return text
         return None
 
-    def _extract_submission_date(self, spans: list[OCRSpan]) -> str | None:
+    def _extract_submission_date(
+        self,
+        spans: list[OCRSpan],
+        full_text: str,
+    ) -> str | None:
         """
         Extract submission/admission date from anchor labels only.
 
@@ -216,7 +234,7 @@ class MedicalCertificateExtractor(BaseExtractor):
                 or ""
             )
             return extract_date_from_text(text)
-        return None
+        return extract_date_from_text(full_text)
 
     def _extract_date_of_mc(
         self,

@@ -3,54 +3,9 @@
 from __future__ import annotations
 
 from src.extraction.extractors.medical_certificate import MedicalCertificateExtractor
-from src.ocr.result import OCRDocumentResult, OCRPageResult, OCRSpan
-
-
-def _bbox(
-    x_min: float,
-    y_min: float,
-    x_max: float,
-    y_max: float,
-) -> list[tuple[float, float]]:
-    return [
-        (x_min, y_min),
-        (x_max, y_min),
-        (x_max, y_max),
-        (x_min, y_max),
-    ]
-
-
-def _span(
-    text: str,
-    x_min: float,
-    y_min: float,
-    x_max: float,
-    y_max: float,
-) -> OCRSpan:
-    return OCRSpan(
-        text=text,
-        confidence=0.95,
-        bbox=_bbox(x_min, y_min, x_max, y_max),
-    )
-
-
-def _document(
-    spans: list[OCRSpan],
-    *,
-    full_text: str | None = None,
-    width: int = 1000,
-    height: int = 1400,
-) -> OCRDocumentResult:
-    page = OCRPageResult(
-        page_number=1,
-        full_text=full_text if full_text is not None else "\n".join(span.text for span in spans),
-        spans=spans,
-        avg_confidence=0.95 if spans else None,
-        engine_name="test",
-        width=width,
-        height=height,
-    )
-    return OCRDocumentResult(pages=[page])
+from src.ocr.result import OCRDocumentResult
+from tests.helpers.ocr_result_factory import make_document_result as _document
+from tests.helpers.ocr_result_factory import make_span as _span
 
 
 def test_extract_returns_expected_fields_for_structured_medical_certificate() -> None:

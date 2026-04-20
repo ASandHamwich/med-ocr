@@ -1,5 +1,4 @@
-from dataclasses import dataclass
-
+from dataclasses import dataclass, field
 
 @dataclass
 class OCRSpan:
@@ -9,6 +8,18 @@ class OCRSpan:
     text: str
     confidence: float | None
     bbox: list[tuple[float, float]] | None
+
+
+@dataclass
+class OCRLine:
+    """
+    Dataclass representing one reconstructed OCR text line.
+    """
+
+    text: str
+    spans: list[OCRSpan]
+    bbox: list[tuple[float, float]]
+    page_number: int
 
 
 @dataclass
@@ -24,6 +35,7 @@ class OCRPageResult:
     engine_name: str
     width: int
     height: int
+    lines: list[OCRLine] = field(default_factory=list)
 
 
 @dataclass
