@@ -6,9 +6,10 @@ from src.ocr.engine.base import OCREngine
 from src.ocr.result import OCRPageResult, OCRSpan
 from src.utils.config import load_yaml_config
 from src.utils.image_handling import pil_to_np
+from src.utils.logger import get_logger
 
 DEFAULT_OCR_CONFIG_PATH = Path("config/ocr.yaml")
-
+logger = get_logger(__name__)
 
 def _load_paddle_config_from_yaml(config_path: str | Path) -> dict[str, Any]:
     """
@@ -138,15 +139,16 @@ class PaddleOCREngine(OCREngine):
         Returns:
             OCRPageResult: Structured OCR output for the page.
         """
+        logger.debug("Running page through PaddleOCR...")
+
         arr = pil_to_np(image)
         raw = self.ocr.predict(arr, **self.ocr_kwargs)
-
+        logger.debug("PaddleOCR complete.")
         spans: list[OCRSpan] = []
 
         if raw and raw[0]:
             first_page_result = raw[0]
 
-            # PaddleOCR v3+ commonly returns dict-shaped predictions.
             if isinstance(first_page_result, dict):
                 texts = first_page_result.get("rec_texts") or []
                 scores = first_page_result.get("rec_scores") or []
@@ -173,34 +175,6 @@ class PaddleOCREngine(OCREngine):
 
                     raw_bbox = boxes[index] if index < len(boxes) else None
                     bbox = self._normalize_bbox(raw_bbox)
-
-                    spans.append(
-                        OCRSpan(
-                            text=text,
-                            confidence=confidence,
-                            bbox=bbox,
-                        )
-                    )
-
-            # Legacy PaddleOCR schema: list of (bbox, (text, confidence)).
-            elif isinstance(first_page_result, (list, tuple)):
-                for item in first_page_result:
-                    if not isinstance(item, (list, tuple)) or len(item) < 2:
-                        continue
-
-                    bbox = self._normalize_bbox(item[0])
-                    rec = item[1]
-                    if not isinstance(rec, (list, tuple)) or len(rec) < 2:
-                        continue
-
-                    text = str(rec[0]).strip()
-                    if not text:
-                        continue
-
-                    try:
-                        confidence = float(rec[1])
-                    except (TypeError, ValueError):
-                        confidence = None
 
                     spans.append(
                         OCRSpan(
