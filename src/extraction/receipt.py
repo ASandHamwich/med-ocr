@@ -1,5 +1,6 @@
 import re
 
+from src.ocr.result import OCRDocumentResult, OCRSpan
 from src.extraction.base import BaseExtractor
 from src.extraction.helpers.span_queries import (
     collect_all_spans,
@@ -18,15 +19,15 @@ class ReceiptExtractor(BaseExtractor):
 
     document_type = "receipt"
 
-    def extract(self, ocr_result) -> dict:
+    def extract(self, ocr_result: OCRDocumentResult) -> dict[str, str | None]:
         """
         Extract target receipt fields from an OCR document result.
 
         Args:
-            ocr_result: OCR document result containing page spans and full text.
+            ocr_result (OCRDocumentResult): OCR document result containing page spans and full text.
 
         Returns:
-            dict: Extracted field values keyed by canonical receipt field names.
+            dict[str, str | None]: Extracted field values keyed by canonical receipt field names.
         """
         spans = collect_all_spans(ocr_result)
         full_text = ocr_result.full_text
@@ -42,25 +43,33 @@ class ReceiptExtractor(BaseExtractor):
             "total_amount": self._extract_total_amount(spans),
         }
 
-    def _extract_provider_name(self, ocr_result) -> str | None:
+    def _extract_provider_name(self, ocr_result: OCRDocumentResult) -> str | None:
         """
         Extract the provider name from early top-of-page spans.
 
-        To note: this helper assumes that the provider's name occurs on the top of the receipt. 
+        This helper assumes that the provider name appears near the top of the receipt.
 
         Args:
-            ocr_result: OCR document result containing page spans.
+            ocr_result (OCRDocumentResult): OCR document result containing page spans.
 
         Returns:
             str | None: Provider name if found, else `None`.
         """
+        if not ocr_result.pages:
+            return None
+
         first_page = ocr_result.pages[0]
-        spans = [s for s in first_page.spans if s.bbox is not None]
+        spans: list[OCRSpan] = [span for span in first_page.spans if span.bbox is not None]
 
         if not spans:
             return None
 
-        spans = sorted(spans, key=lambda s: min(p[1] for p in s.bbox))
+        spans = sorted(
+            spans,
+            key=lambda span: min(point[1] for point in span.bbox)
+            if span.bbox
+            else float("inf"),
+        )
         ignored_patterns = re.compile(
             r"\b(tax invoice|invoice|receipt|gst|subtotal|total)\b", re.IGNORECASE
         )
@@ -71,12 +80,12 @@ class ReceiptExtractor(BaseExtractor):
 
         return None
 
-    def _extract_tax_amount(self, spans) -> str | None:
+    def _extract_tax_amount(self, spans: list[OCRSpan]) -> str | None:
         """
         Extract the tax amount near `gst` or `tax` anchor labels.
 
         Args:
-            spans: OCR span-like objects from the document.
+            spans (list[OCRSpan]): OCR spans from the document.
 
         Returns:
             str | None: Parsed tax amount token, else `None`.
@@ -90,12 +99,12 @@ class ReceiptExtractor(BaseExtractor):
         )
         return extract_money_from_text(text)
 
-    def _extract_total_amount(self, spans) -> str | None:
+    def _extract_total_amount(self, spans: list[OCRSpan]) -> str | None:
         """
         Extract the total amount near total-related anchor labels.
 
         Args:
-            spans: OCR span-like objects from the document.
+            spans (list[OCRSpan]): OCR spans from the document.
 
         Returns:
             str | None: Parsed total amount token, else `None`.
@@ -111,12 +120,12 @@ class ReceiptExtractor(BaseExtractor):
         )
         return extract_money_from_text(text)
 
-    def _extract_claimant_name(self, spans) -> str | None:
+    def _extract_claimant_name(self, spans: list[OCRSpan]) -> str | None:
         """
         Extract claimant name using name-related anchor labels.
 
         Args:
-            spans: OCR span-like objects from the document.
+            spans (list[OCRSpan]): OCR spans from the document.
 
         Returns:
             str | None: Claimant name text if found, else `None`.
@@ -127,12 +136,12 @@ class ReceiptExtractor(BaseExtractor):
 
         return nearest_right_text(anchor, spans) or nearest_below_text(anchor, spans)
 
-    def _extract_claimant_address(self, spans) -> str | None:
+    def _extract_claimant_address(self, spans: list[OCRSpan]) -> str | None:
         """
         Extract claimant address using address-related anchor labels.
 
         Args:
-            spans: OCR span-like objects from the document.
+            spans (list[OCRSpan]): OCR spans from the document.
 
         Returns:
             str | None: Claimant address text if found, else `None`.
@@ -145,12 +154,16 @@ class ReceiptExtractor(BaseExtractor):
             anchor, spans, max_dy=180.0
         )
 
-    def _extract_claimant_date_of_birth(self, spans, full_text: str) -> str | None:
+    def _extract_claimant_date_of_birth(
+        self,
+        spans: list[OCRSpan],
+        full_text: str,
+    ) -> str | None:
         """
         Extract claimant date of birth from nearby anchors or fallback full text.
 
         Args:
-            spans: OCR span-like objects from the document.
+            spans (list[OCRSpan]): OCR spans from the document.
             full_text (str): Full OCR text for document-level fallback matching.
 
         Returns:
