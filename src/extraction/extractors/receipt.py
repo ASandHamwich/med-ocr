@@ -19,6 +19,30 @@ class ReceiptExtractor(BaseExtractor):
     """Extractor for receipt-specific fields from OCR results."""
 
     document_type = "receipt"
+    _PATIENT_ID_LINE_RE = re.compile(
+        r"\bpatient\s+id(?:\s+no\.?)?\b",
+        flags=re.IGNORECASE,
+    )
+    _NAME_BLOCKLIST = {
+        "patient",
+        "id",
+        "no",
+        "qty",
+        "description",
+        "gst",
+        "total",
+        "invoice",
+        "date",
+        "pay",
+        "by",
+        "visit",
+        "tax",
+        "amount",
+    }
+    _ADDRESS_MARKER_RE = re.compile(
+        r"\b(st|street|rd|road|ave|avenue|dr|drive|ln|lane|blk|unit|crescent|way|terrace)\b",
+        flags=re.IGNORECASE,
+    )
 
     def extract(self, ocr_result: OCRDocumentResult) -> dict[str, str | None]:
         """
@@ -33,10 +57,11 @@ class ReceiptExtractor(BaseExtractor):
         spans = collect_all_spans(ocr_result)
         lines = [line for page in ocr_result.pages for line in page.lines]
         full_text = ocr_result.full_text
+        block_name, block_address = self._extract_patient_block_identity(lines)
 
         return {
-            "claimant_name": self._extract_claimant_name(spans),
-            "claimant_address": self._extract_claimant_address(spans),
+            "claimant_name": block_name or self._extract_claimant_name(spans),
+            "claimant_address": block_address or self._extract_claimant_address(spans),
             "claimant_date_of_birth": self._extract_claimant_date_of_birth(
                 spans, full_text
             ),
@@ -44,6 +69,112 @@ class ReceiptExtractor(BaseExtractor):
             "tax_amount": self._extract_tax_amount(spans, lines),
             "total_amount": self._extract_total_amount(spans, lines),
         }
+
+    def _extract_patient_block_identity(
+        self,
+        lines: list[OCRLine],
+    ) -> tuple[str | None, str | None]:
+        """
+        Extract claimant name/address from the local patient-id line block.
+
+        The expected layout is:
+        - line containing `PATIENT ID` label
+        - following lines contain claimant name then address
+
+        Args:
+            lines (list[OCRLine]): Reconstructed OCR lines across pages.
+
+        Returns:
+            tuple[str | None, str | None]: `(claimant_name, claimant_address)`.
+        """
+        for index, line in enumerate(lines):
+            if not self._PATIENT_ID_LINE_RE.search(normalize_text(line.text)):
+                continue
+
+            lookahead_lines = lines[index + 1 : index + 5]
+            name: str | None = None
+            address: str | None = None
+
+            for candidate in lookahead_lines:
+                text = candidate.text.strip()
+                if not text:
+                    continue
+
+                if name is None and self._looks_like_person_name(text):
+                    name = text
+                    continue
+
+                if name is not None and address is None and self._looks_like_address(text):
+                    address = text
+                    break
+
+            if name or address:
+                return name, address
+
+        return None, None
+
+    def _looks_like_person_name(self, text: str) -> bool:
+        """
+        Heuristic check for whether text resembles a person name.
+
+        Args:
+            text (str): Candidate line text.
+
+        Returns:
+            bool: `True` when text likely represents a claimant name.
+        """
+        normalized = normalize_text(text)
+        if not normalized:
+            return False
+
+        if any(token in normalized.split() for token in self._NAME_BLOCKLIST):
+            return False
+
+        if extract_money_from_text(text):
+            return False
+
+        digits_count = len(re.findall(r"\d", text))
+        if digits_count > 1:
+            return False
+
+        name_tokens = re.findall(r"[A-Za-z][A-Za-z'\-]*", text)
+        if len(name_tokens) < 2 or len(name_tokens) > 4:
+            return False
+
+        letters_count = len(re.findall(r"[A-Za-z]", text))
+        if letters_count == 0:
+            return False
+
+        non_space_chars = len(re.sub(r"\s+", "", text))
+        alpha_ratio = letters_count / max(1, non_space_chars)
+        return alpha_ratio >= 0.6
+
+    def _looks_like_address(self, text: str) -> bool:
+        """
+        Heuristic check for whether text resembles an address line.
+
+        Args:
+            text (str): Candidate line text.
+
+        Returns:
+            bool: `True` when text likely represents an address.
+        """
+        normalized = normalize_text(text)
+        if not normalized:
+            return False
+
+        if any(token in normalized.split() for token in self._NAME_BLOCKLIST):
+            return False
+
+        has_digits = bool(re.search(r"\d", text))
+        has_letters = bool(re.search(r"[A-Za-z]", text))
+        if not (has_digits and has_letters):
+            return False
+
+        has_address_symbol = bool(re.search(r"[#/\-]", text))
+        has_street_marker = bool(self._ADDRESS_MARKER_RE.search(text))
+
+        return has_address_symbol or has_street_marker
 
     def _extract_provider_name(self, ocr_result: OCRDocumentResult) -> str | None:
         """

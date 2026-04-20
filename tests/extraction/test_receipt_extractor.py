@@ -145,3 +145,29 @@ def test_extract_uses_reconstructed_lines_for_split_tax_and_total_labels() -> No
 
     assert extracted["tax_amount"] == "$1.23"
     assert extracted["total_amount"] == "$45.67"
+
+
+def test_extract_claimant_identity_from_patient_id_block_layout() -> None:
+    extractor = ReceiptExtractor()
+    ocr_result = _document(
+        [
+            _span("SAMPLE CLINIC", 20, 10, 220, 30),
+            _span("PATIENT ID NO.", 20, 90, 220, 110),
+            _span("S1234567A", 260, 90, 380, 110),
+            _span("JOHN DOE", 20, 120, 220, 140),
+            _span("123SAMPLE ST #01-01", 20, 150, 320, 170),
+            _span("GST", 20, 220, 80, 240),
+            _span("$1.23", 300, 220, 360, 240),
+            _span("TOTAL", 20, 260, 90, 280),
+            _span("AMOUNT", 100, 260, 190, 280),
+            _span("PAID", 200, 260, 260, 280),
+            _span("$45.67", 300, 260, 380, 280),
+        ]
+    )
+
+    extracted = extractor.extract(ocr_result)
+
+    assert extracted["claimant_name"] == "JOHN DOE"
+    assert extracted["claimant_address"] == "123SAMPLE ST #01-01"
+    assert extracted["tax_amount"] == "$1.23"
+    assert extracted["total_amount"] == "$45.67"
