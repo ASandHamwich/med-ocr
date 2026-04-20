@@ -61,3 +61,46 @@ def test_ensure_grayscale_returns_existing_grayscale_without_warning(
 
     assert result is gray
     assert warning_count["value"] == 0
+
+
+def test_ensure_three_channel_from_2d_grayscale_preserves_dtype() -> None:
+    gray = np.array([[10, 20], [30, 40]], dtype=np.uint8)
+
+    rgb = image_handling.ensure_three_channel(gray)
+
+    assert rgb.shape == (2, 2, 3)
+    assert rgb.dtype == gray.dtype
+    assert np.array_equal(rgb[:, :, 0], gray)
+    assert np.array_equal(rgb[:, :, 1], gray)
+    assert np.array_equal(rgb[:, :, 2], gray)
+
+
+def test_ensure_three_channel_from_single_channel_3d_preserves_dtype() -> None:
+    gray = np.array([[[10], [20]], [[30], [40]]], dtype=np.uint16)
+
+    rgb = image_handling.ensure_three_channel(gray)
+
+    assert rgb.shape == (2, 2, 3)
+    assert rgb.dtype == gray.dtype
+    assert np.array_equal(rgb[:, :, 0], gray[:, :, 0])
+    assert np.array_equal(rgb[:, :, 1], gray[:, :, 0])
+    assert np.array_equal(rgb[:, :, 2], gray[:, :, 0])
+
+
+def test_ensure_three_channel_leaves_three_channel_input_unchanged() -> None:
+    rgb = np.zeros((2, 3, 3), dtype=np.uint8)
+    rgb[..., 0] = 100
+
+    result = image_handling.ensure_three_channel(rgb)
+
+    assert result is rgb
+
+
+def test_ensure_three_channel_from_four_channel_drops_extra_channels() -> None:
+    rgba = np.zeros((2, 3, 4), dtype=np.uint8)
+    rgba[..., 3] = 255
+
+    result = image_handling.ensure_three_channel(rgba)
+
+    assert result.shape == (2, 3, 3)
+    assert result.dtype == rgba.dtype

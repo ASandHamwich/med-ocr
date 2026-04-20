@@ -54,3 +54,28 @@ def ensure_grayscale(array: np.ndarray) -> np.ndarray:
 
     logger.warning("Current image is not in grayscale; will be automatically applied.")
     return cv2.cvtColor(array, cv2.COLOR_RGB2GRAY)
+
+
+def ensure_three_channel(array: np.ndarray) -> np.ndarray:
+    """
+    Ensure an image array is represented as `H x W x 3`.
+
+    Args:
+        array (np.ndarray): Image array in grayscale or color format.
+
+    Returns:
+        np.ndarray: 3-channel image array.
+    """
+    if array.ndim == 2:
+        return np.stack([array, array, array], axis=-1)
+
+    if array.ndim == 3 and array.shape[2] == 1:
+        return np.repeat(array, 3, axis=2)
+
+    if array.ndim == 3 and array.shape[2] == 3:
+        return array
+
+    if array.ndim == 3 and array.shape[2] > 3:
+        return array[:, :, :3]
+
+    return array

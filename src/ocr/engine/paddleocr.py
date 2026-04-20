@@ -1,12 +1,11 @@
 from pathlib import Path
 from typing import Any
 from PIL import Image
-import numpy as np
 from paddleocr import PaddleOCR
 from src.ocr.engine.base import OCREngine
 from src.ocr.result import OCRPageResult, OCRSpan
 from src.utils.config import load_yaml_config
-from src.utils.image_handling import pil_to_np
+from src.utils.image_handling import ensure_three_channel, pil_to_np
 from src.utils.logger import get_logger
 
 DEFAULT_OCR_CONFIG_PATH = Path("config/ocr.yaml")
@@ -129,28 +128,6 @@ class PaddleOCREngine(OCREngine):
         except Exception:
             return None
 
-    @staticmethod
-    def _ensure_predict_input_channels(array: np.ndarray) -> np.ndarray:
-        """
-        Ensure PaddleOCR receives an `H x W x 3` image array.
-
-        Args:
-            array (np.ndarray): Image array from preprocessing.
-
-        Returns:
-            np.ndarray: 3-channel image array for PaddleOCR.
-        """
-        if array.ndim == 2:
-            return np.stack([array, array, array], axis=-1)
-
-        if array.ndim == 3 and array.shape[2] == 1:
-            return np.repeat(array, 3, axis=2)
-
-        if array.ndim == 3 and array.shape[2] >= 3:
-            return array[:, :, :3]
-
-        return array
-
     def run_page(self, image: Image.Image, page_number: int = 1) -> OCRPageResult:
         """
         Run OCR on one page and convert results into the shared page schema.
@@ -164,7 +141,7 @@ class PaddleOCREngine(OCREngine):
         """
         logger.debug("Running page through PaddleOCR...")
 
-        arr = self._ensure_predict_input_channels(pil_to_np(image))
+        arr = ensure_three_channel(pil_to_np(image))
         raw = self.ocr.predict(arr, **self.ocr_kwargs)
         logger.debug("PaddleOCR complete.")
         spans: list[OCRSpan] = []

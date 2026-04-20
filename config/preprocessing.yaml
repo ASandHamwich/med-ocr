@@ -6,10 +6,10 @@ preprocessing:
     deskew: check
     binarize: true
   paddle:
-    grayscale: false
-    contrast: false
+    grayscale: true
+    contrast: check
     denoise: false
-    deskew: false
+    deskew: check
     binarize: false
   default:
     grayscale: true
