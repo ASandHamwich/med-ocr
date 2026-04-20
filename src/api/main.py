@@ -1,3 +1,5 @@
+"""FastAPI application entrypoint and startup resource initialization."""
+
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
@@ -10,6 +12,15 @@ from src.utils.logger import setup_logging
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """
+    Configure logging and initialize shared resources for API request handling.
+
+    Args:
+        app (FastAPI): FastAPI application instance.
+
+    Yields:
+        None: Returns control to FastAPI after startup setup.
+    """
     logger = setup_logging()
     
     logger.info("Initialising resources...")
