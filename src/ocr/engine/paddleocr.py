@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Any
 from PIL import Image
+import numpy as np
 from paddleocr import PaddleOCR
 from src.ocr.engine.base import OCREngine
 from src.ocr.result import OCRPageResult, OCRSpan
@@ -128,6 +129,28 @@ class PaddleOCREngine(OCREngine):
         except Exception:
             return None
 
+    @staticmethod
+    def _ensure_predict_input_channels(array: np.ndarray) -> np.ndarray:
+        """
+        Ensure PaddleOCR receives an `H x W x 3` image array.
+
+        Args:
+            array (np.ndarray): Image array from preprocessing.
+
+        Returns:
+            np.ndarray: 3-channel image array for PaddleOCR.
+        """
+        if array.ndim == 2:
+            return np.stack([array, array, array], axis=-1)
+
+        if array.ndim == 3 and array.shape[2] == 1:
+            return np.repeat(array, 3, axis=2)
+
+        if array.ndim == 3 and array.shape[2] >= 3:
+            return array[:, :, :3]
+
+        return array
+
     def run_page(self, image: Image.Image, page_number: int = 1) -> OCRPageResult:
         """
         Run OCR on one page and convert results into the shared page schema.
@@ -141,7 +164,7 @@ class PaddleOCREngine(OCREngine):
         """
         logger.debug("Running page through PaddleOCR...")
 
-        arr = pil_to_np(image)
+        arr = self._ensure_predict_input_channels(pil_to_np(image))
         raw = self.ocr.predict(arr, **self.ocr_kwargs)
         logger.debug("PaddleOCR complete.")
         spans: list[OCRSpan] = []
@@ -175,6 +198,32 @@ class PaddleOCREngine(OCREngine):
 
                     raw_bbox = boxes[index] if index < len(boxes) else None
                     bbox = self._normalize_bbox(raw_bbox)
+
+                    spans.append(
+                        OCRSpan(
+                            text=text,
+                            confidence=confidence,
+                            bbox=bbox,
+                        )
+                    )
+            elif isinstance(first_page_result, (list, tuple)):
+                for item in first_page_result:
+                    if not isinstance(item, (list, tuple)) or len(item) < 2:
+                        continue
+
+                    bbox = self._normalize_bbox(item[0])
+                    rec = item[1]
+                    if not isinstance(rec, (list, tuple)) or len(rec) < 2:
+                        continue
+
+                    text = str(rec[0]).strip()
+                    if not text:
+                        continue
+
+                    try:
+                        confidence = float(rec[1])
+                    except (TypeError, ValueError):
+                        confidence = None
 
                     spans.append(
                         OCRSpan(

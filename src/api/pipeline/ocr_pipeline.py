@@ -10,7 +10,7 @@ from src.extraction.registry import EXTRACTOR_REGISTRY
 from src.normalisation.builder import build_final_json
 from src.ocr.engine.base import OCREngine
 from src.preprocessing.image_checking import page_quality_metrics
-from src.preprocessing.pipeline import build_preprocessor_from_config
+from src.preprocessing.pipeline import build_preprocessor_for_engine
 from src.utils.document_loading import load_document
 
 
@@ -53,8 +53,13 @@ class OCRPipeline:
 
         start_time = time.time()
 
+        engine_name = getattr(self.ocr_engine, "name", "default")
         metrics = page_quality_metrics(pages[0])
-        preprocessor = build_preprocessor_from_config(self.preprocessing_config, metrics)
+        preprocessor = build_preprocessor_for_engine(
+            engine_name,
+            self.preprocessing_config,
+            metrics,
+        )
         processed_pages, _ = preprocessor.run_pages(pages)
 
         ocr_result = self.ocr_engine.run_document(processed_pages)
