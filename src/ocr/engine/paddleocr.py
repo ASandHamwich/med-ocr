@@ -97,7 +97,7 @@ class PaddleOCREngine(OCREngine):
         self.ocr = PaddleOCR(**self.init_kwargs)
 
     @staticmethod
-    def _normalize_bbox(raw_bbox) -> list[tuple[float, float]]:
+    def _normalize_bbox(raw_bbox) -> list[tuple[float, float]] | None:
         """
         Normalize a PaddleOCR polygon bounding box to float tuples.
 
@@ -105,9 +105,27 @@ class PaddleOCREngine(OCREngine):
             raw_bbox: PaddleOCR bbox payload.
 
         Returns:
-            list[tuple[float, float]]: Polygon points as `(x, y)` floats.
+            list[tuple[float, float]] | None: Polygon points as `(x, y)` floats, or `None` when payload is invalid.
         """
-        return [(float(x), float(y)) for x, y in raw_bbox]
+        if raw_bbox is None:
+            return None
+
+        # Some schemas may return flattened points [x1, y1, ..., x4, y4].
+        if (
+            isinstance(raw_bbox, (list, tuple))
+            and len(raw_bbox) == 8
+            and all(isinstance(value, (int, float)) for value in raw_bbox)
+        ):
+            return [
+                (float(raw_bbox[index]), float(raw_bbox[index + 1]))
+                for index in range(0, len(raw_bbox), 2)
+            ]
+
+        try:
+            return [(float(x), float(y)) for x, y in raw_bbox]
+
+        except Exception:
+            return None
 
     def run_page(self, image: Image.Image, page_number: int = 1) -> OCRPageResult:
         """
@@ -126,20 +144,71 @@ class PaddleOCREngine(OCREngine):
         spans: list[OCRSpan] = []
 
         if raw and raw[0]:
-            for item in raw[0]:
-                bbox, rec = item
-                text, confidence = rec
-                text = text.strip()
-                if not text:
-                    continue
+            first_page_result = raw[0]
 
-                spans.append(
-                    OCRSpan(
-                        text=text,
-                        confidence=float(confidence),
-                        bbox=self._normalize_bbox(bbox),
-                    )
+            # PaddleOCR v3+ commonly returns dict-shaped predictions.
+            if isinstance(first_page_result, dict):
+                texts = first_page_result.get("rec_texts") or []
+                scores = first_page_result.get("rec_scores") or []
+                boxes = (
+                    first_page_result.get("rec_polys")
+                    or first_page_result.get("dt_polys")
+                    or first_page_result.get("dt_boxes")
+                    or first_page_result.get("rec_boxes")
+                    or []
                 )
+
+                for index, raw_text in enumerate(texts):
+                    text = str(raw_text).strip()
+                    if not text:
+                        continue
+
+                    confidence_raw = scores[index] if index < len(scores) else None
+                    try:
+                        confidence = (
+                            float(confidence_raw) if confidence_raw is not None else None
+                        )
+                    except (TypeError, ValueError):
+                        confidence = None
+
+                    raw_bbox = boxes[index] if index < len(boxes) else None
+                    bbox = self._normalize_bbox(raw_bbox)
+
+                    spans.append(
+                        OCRSpan(
+                            text=text,
+                            confidence=confidence,
+                            bbox=bbox,
+                        )
+                    )
+
+            # Legacy PaddleOCR schema: list of (bbox, (text, confidence)).
+            elif isinstance(first_page_result, (list, tuple)):
+                for item in first_page_result:
+                    if not isinstance(item, (list, tuple)) or len(item) < 2:
+                        continue
+
+                    bbox = self._normalize_bbox(item[0])
+                    rec = item[1]
+                    if not isinstance(rec, (list, tuple)) or len(rec) < 2:
+                        continue
+
+                    text = str(rec[0]).strip()
+                    if not text:
+                        continue
+
+                    try:
+                        confidence = float(rec[1])
+                    except (TypeError, ValueError):
+                        confidence = None
+
+                    spans.append(
+                        OCRSpan(
+                            text=text,
+                            confidence=confidence,
+                            bbox=bbox,
+                        )
+                    )
 
         full_text = "\n".join(span.text for span in spans)
         avg_confidence = (

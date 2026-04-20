@@ -9,7 +9,9 @@ from src.preprocessing.image_preprocessing import (
     BinarizeStage,
 )
 from src.preprocessing.image_checking import PageQualityMetrics
+from src.utils.logger import get_logger
 
+logger = get_logger(__name__)
 
 def should_apply_step(
     step_name: str,
@@ -36,33 +38,39 @@ def should_apply_step(
     """
 
     if mode is True or mode == "true":
+        logger.debug(f"Preprocessing step {step_name}: Config set to TRUE.")
         return True
 
-    if mode is False or mode == "false":
+    elif mode is False or mode == "false":
+        logger.debug(f"Preprocessing step {step_name}: Config set to FALSE.")
         return False
 
     if mode != "check":
         raise ValueError(f"Unsupported preprocessing mode for {step_name}: {mode}")
 
-    if step_name == "deskew":
-        return abs(metrics.skew) > thresholds["skew_abs"]
+    else:
+        logger.debug(f"Preprocessing step {step_name}: Config set to CHECK.")
+        # Checking against thresholds
+        if step_name == "deskew":
+            return abs(metrics.skew) > thresholds["skew_abs"]
 
-    if step_name == "denoise":
-        return metrics.noise > thresholds["noise_min"]
+        elif step_name == "denoise":
+            return metrics.noise > thresholds["noise_min"]
 
-    if step_name == "binarize":
-        return (
-            metrics.blur_score < thresholds["blur_min"]
-            or metrics.contrast < thresholds["contrast_min"]
-        )
+        elif step_name == "binarize":
+            return (
+                metrics.blur_score < thresholds["blur_min"]
+                or metrics.contrast < thresholds["contrast_min"]
+            )
 
-    if step_name == "contrast":
-        return metrics.contrast < thresholds["contrast_min"]
+        elif step_name == "contrast":
+            return metrics.contrast < thresholds["contrast_min"]
 
-    if step_name == "grayscale":
-        return True
-
-    raise ValueError(f"Unknown preprocessing step: {step_name}")
+        elif step_name == "grayscale":
+            return True
+        
+        else:
+            raise ValueError(f"Unknown preprocessing step: {step_name}")
 
 
 def build_preprocessor_from_config(
@@ -84,7 +92,7 @@ def build_preprocessor_from_config(
     thresholds = config["thresholds"]
 
     stages = []
-
+    
     # Grayscale
     if should_apply_step(
         "grayscale",
@@ -103,6 +111,7 @@ def build_preprocessor_from_config(
     ):
         stages.append(ContrastStage())
 
+
     # Denoise
     if should_apply_step(
         "denoise",
@@ -111,6 +120,7 @@ def build_preprocessor_from_config(
         thresholds,
     ):
         stages.append(DenoiseStage())
+
 
     # Deskew
     if should_apply_step(
@@ -121,6 +131,7 @@ def build_preprocessor_from_config(
     ):
         stages.append(DeskewStage(threshold=thresholds["skew_abs"]))
 
+
     # Binarize
     if should_apply_step(
         "binarize",
@@ -130,4 +141,5 @@ def build_preprocessor_from_config(
     ):
         stages.append(BinarizeStage())
 
+    logger.debug(f"Preprocessing Steps Added: {str(stages)}")
     return ImagePreprocessor(stages)

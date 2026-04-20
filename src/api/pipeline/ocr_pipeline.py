@@ -1,38 +1,41 @@
 """End-to-end OCR pipeline orchestration for API requests."""
 
 import time
-
-from src.extraction.registry import EXTRACTOR_REGISTRY
-from src.normalisation.builder import build_final_json
-from src.ocr.engine.base import OCREngine
-from src.classification.document_classifier import DocumentClassifier
-from src.preprocessing.image_preprocessing import ImagePreprocessor
+from typing import Any
 
 from PIL import Image
 
+from src.classification.document_classifier import DocumentClassifier
+from src.extraction.registry import EXTRACTOR_REGISTRY
+from src.normalisation.builder import build_final_json
+from src.ocr.engine.base import OCREngine
+from src.preprocessing.image_checking import page_quality_metrics
+from src.preprocessing.pipeline import build_preprocessor_from_config
+from src.utils.document_loading import load_document
+
 
 class OCRPipeline:
-    """Run preprocessing, OCR, classification, extraction, and normalization."""
+    """Run document loading, preprocessing, OCR, classification, extraction, and normalization."""
 
     def __init__(
         self,
         ocr_engine: OCREngine,
         classifier: DocumentClassifier,
-        preprocessor: ImagePreprocessor,
+        preprocessing_config: dict[str, Any],
     ):
         """
-        Initialize the OCR pipeline with injected core components.
+        Initialize the OCR pipeline with startup-scoped dependencies.
 
         Args:
             ocr_engine (OCREngine): OCR engine implementation.
             classifier (DocumentClassifier): Rule-based document classifier.
-            preprocessor (ImagePreprocessor): Configured image preprocessor.
+            preprocessing_config (dict[str, Any]): YAML-derived preprocessing configuration.
         """
         self.ocr_engine = ocr_engine
         self.classifier = classifier
-        self.preprocessor = preprocessor
+        self.preprocessing_config = preprocessing_config
 
-    def run(self, pages: list[Image.Image]) -> tuple[str, dict, float]:
+    def run(self, pages: list[Image.Image]) -> tuple[str, dict[str, Any], float]:
         """
         Execute the full OCR workflow for a document image list.
 
@@ -40,32 +43,50 @@ class OCRPipeline:
             pages (list[Image.Image]): Input document pages as PIL images.
 
         Returns:
-            tuple[str, dict, float]: Classified document type, normalized payload, and total runtime in seconds.
+            tuple[str, dict[str, Any], float]: Classified document type, normalized payload, and total runtime in seconds.
 
         Raises:
-            ValueError: If classification cannot map to a supported document type.
+            ValueError: If no pages are provided or classification cannot map to a supported type.
         """
+        if not pages:
+            raise ValueError("No pages were loaded from the uploaded document.")
+
         start_time = time.time()
 
-        # 1. Preprocessing
-        processed_pages, _ = self.preprocessor.run_pages(pages)
+        metrics = page_quality_metrics(pages[0])
+        preprocessor = build_preprocessor_from_config(self.preprocessing_config, metrics)
+        processed_pages, _ = preprocessor.run_pages(pages)
 
-        # 2. OCR
         ocr_result = self.ocr_engine.run_document(processed_pages)
 
-        # 3. Classification
         classification = self.classifier.classify(ocr_result)
-
         if classification.document_type is None:
             raise ValueError("Unsupported document type")
 
-        # 4. Extraction
         extractor = EXTRACTOR_REGISTRY[classification.document_type]
         raw_fields = extractor.extract(ocr_result)
 
-        # 5. Normalization
         final_json = build_final_json(classification.document_type, raw_fields)
-
         total_time = time.time() - start_time
 
         return classification.document_type, final_json, total_time
+
+    def run_uploaded_document(
+        self,
+        file_bytes: bytes,
+        filename: str | None,
+        content_type: str | None,
+    ) -> tuple[str, dict[str, Any], float]:
+        """
+        Load an uploaded file and process it through the full OCR pipeline.
+
+        Args:
+            file_bytes (bytes): Raw uploaded file bytes.
+            filename (str | None): Uploaded file name.
+            content_type (str | None): Uploaded MIME content type.
+
+        Returns:
+            tuple[str, dict[str, Any], float]: Classified document type, normalized payload, and total runtime in seconds.
+        """
+        pages = load_document(file_bytes, filename, content_type)
+        return self.run(pages)

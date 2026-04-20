@@ -180,3 +180,47 @@ def test_paddle_run_page_handles_empty_prediction(
     assert result.full_text == ""
     assert result.spans == []
     assert result.avg_confidence is None
+
+
+def test_paddle_run_page_supports_dict_prediction_schema(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    config_path = _write_config(
+        tmp_path,
+        {
+            "ocr": {
+                "paddle": {
+                    "init_kwargs": {"lang": "en"},
+                    "ocr_kwargs": {},
+                }
+            }
+        },
+    )
+
+    class FakePaddleOCR:
+        def __init__(self, **_kwargs: Any):
+            pass
+
+        def predict(self, _array, **_kwargs: Any):
+            return [
+                {
+                    "dt_polys": [
+                        [(0, 0), (10, 0), (10, 5), (0, 5)],
+                        [(0, 8), (10, 8), (10, 14), (0, 14)],
+                    ],
+                    "rec_texts": ["hello", "world"],
+                    "rec_scores": [0.9, 0.7],
+                }
+            ]
+
+    monkeypatch.setattr(paddle_module, "PaddleOCR", FakePaddleOCR)
+
+    engine = PaddleOCREngine(config_path=config_path)
+    result = engine.run_page(Image.new("RGB", (40, 20), color=(255, 255, 255)))
+
+    assert result.full_text == "hello\nworld"
+    assert len(result.spans) == 2
+    assert result.spans[0].text == "hello"
+    assert result.spans[0].bbox == [(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (0.0, 5.0)]
+    assert result.avg_confidence == pytest.approx(0.8)
