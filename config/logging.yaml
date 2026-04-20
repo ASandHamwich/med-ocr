@@ -15,7 +15,7 @@ handlers:
 
   file:
     class: logging.handlers.TimedRotatingFileHandler
-    level: INFO
+    level: DEBUG
     formatter: standard
     filename: logs/app.log
     when: midnight
@@ -23,7 +23,7 @@ handlers:
     encoding: utf-8
 
 root:
-  level: INFO
+  level: DEBUG
   handlers: [console, file]
 
 loggers:
