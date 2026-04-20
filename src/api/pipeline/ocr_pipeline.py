@@ -1,3 +1,5 @@
+"""End-to-end OCR pipeline orchestration for API requests."""
+
 import time
 
 from src.extraction.registry import EXTRACTOR_REGISTRY
@@ -10,17 +12,39 @@ from PIL import Image
 
 
 class OCRPipeline:
+    """Run preprocessing, OCR, classification, extraction, and normalization."""
+
     def __init__(
         self,
         ocr_engine: OCREngine,
         classifier: DocumentClassifier,
         preprocessor: ImagePreprocessor,
     ):
+        """
+        Initialize the OCR pipeline with injected core components.
+
+        Args:
+            ocr_engine (OCREngine): OCR engine implementation.
+            classifier (DocumentClassifier): Rule-based document classifier.
+            preprocessor (ImagePreprocessor): Configured image preprocessor.
+        """
         self.ocr_engine = ocr_engine
         self.classifier = classifier
         self.preprocessor = preprocessor
 
     def run(self, pages: list[Image.Image]) -> tuple[str, dict, float]:
+        """
+        Execute the full OCR workflow for a document image list.
+
+        Args:
+            pages (list[Image.Image]): Input document pages as PIL images.
+
+        Returns:
+            tuple[str, dict, float]: Classified document type, normalized payload, and total runtime in seconds.
+
+        Raises:
+            ValueError: If classification cannot map to a supported document type.
+        """
         start_time = time.time()
 
         # 1. Preprocessing
