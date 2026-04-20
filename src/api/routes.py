@@ -1,3 +1,5 @@
+"""API route handlers for OCR document processing."""
+
 from typing import Any
 
 from fastapi import APIRouter, Depends, UploadFile
@@ -25,6 +27,18 @@ async def ocr_endpoint(
     classifier: DocumentClassifier = Depends(get_classifier),
     preprocessing_config: dict[str, Any] = Depends(get_preprocessing_config),
 ):
+    """
+    Process an uploaded document through preprocessing, OCR, classification, and extraction.
+
+    Args:
+        file (UploadFile): Uploaded document file (PDF or image).
+        ocr_engine (OCREngine): OCR engine dependency initialized at startup.
+        classifier (DocumentClassifier): Document classifier dependency initialized at startup.
+        preprocessing_config (dict[str, Any]): Preprocessing config loaded from YAML.
+
+    Returns:
+        JSONResponse: Structured success payload with document type, elapsed time, and final JSON.
+    """
     try:
         file_bytes = await file.read()
 
