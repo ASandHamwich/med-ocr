@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from src.extraction.receipt import ReceiptExtractor
+from src.extraction.extractors.receipt import ReceiptExtractor
 from src.ocr.result import OCRDocumentResult, OCRPageResult, OCRSpan
 
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from src.ocr.result import OCRDocumentResult, OCRSpan
-from src.extraction.base import BaseExtractor
+from src.extraction.extractors.base import BaseExtractor
 from src.extraction.helpers.span_queries import (
     collect_all_spans,
     find_best_anchor,
