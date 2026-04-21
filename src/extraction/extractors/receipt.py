@@ -100,6 +100,12 @@ class ReceiptExtractor(BaseExtractor):
                 if not text:
                     continue
 
+                if name is None:
+                    trimmed_name = self._extract_name_from_line(candidate)
+                    if trimmed_name and self._looks_like_person_name(trimmed_name):
+                        name = trimmed_name
+                        continue
+
                 if name is None and self._looks_like_person_name(text):
                     name = text
                     continue
@@ -112,6 +118,83 @@ class ReceiptExtractor(BaseExtractor):
                 return name, address
 
         return None, None
+
+    def _extract_name_from_line(self, line: OCRLine) -> str | None:
+        """
+        Build claimant name from left-most name-like spans in one line.
+
+        Args:
+            line (OCRLine): Candidate OCR line.
+
+        Returns:
+            str | None: Trimmed claimant name, or `None` when unavailable.
+        """
+        if not line.spans:
+            return None
+
+        sorted_spans = sorted(
+            line.spans,
+            key=lambda span: min(point[0] for point in span.bbox)
+            if span.bbox
+            else float("inf"),
+        )
+
+        name_chunks: list[str] = []
+        for span in sorted_spans:
+            chunk = span.text.strip()
+            if not chunk:
+                continue
+
+            if not self._looks_like_name_span(chunk):
+                if name_chunks:
+                    break
+                continue
+
+            name_chunks.append(chunk)
+
+        if not name_chunks:
+            return None
+
+        return " ".join(name_chunks).strip()
+
+    def _looks_like_name_span(self, text: str) -> bool:
+        """
+        Check whether a span fragment is likely part of a person's name.
+
+        Args:
+            text (str): Candidate span text.
+
+        Returns:
+            bool: `True` if the span resembles a name fragment.
+        """
+        stripped = text.strip()
+        if not stripped:
+            return False
+
+        if re.fullmatch(r"[\W_]+", stripped):
+            return False
+
+        if re.search(r"\d", stripped):
+            return False
+
+        if re.search(r"[^A-Za-z .'\-]", stripped):
+            return False
+
+        normalized_tokens = normalize_text(stripped).split()
+        if any(token in self._NAME_BLOCKLIST for token in normalized_tokens):
+            return False
+
+        alpha_tokens = re.findall(r"[A-Za-z]+(?:['-][A-Za-z]+)?", stripped)
+        if not alpha_tokens:
+            return False
+
+        if len(alpha_tokens) == 1 and len(alpha_tokens[0]) <= 1:
+            return False
+
+        if re.fullmatch(r"[A-Za-z]\.?", stripped):
+            return False
+
+        return True
 
     def _looks_like_person_name(self, text: str) -> bool:
         """
