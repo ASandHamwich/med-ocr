@@ -66,7 +66,11 @@ class OCRPipeline:
 
         classification = self.classifier.classify(ocr_result)
         if classification.document_type is None:
-            raise ValueError("Unsupported document type")
+            threshold = getattr(self.classifier, "min_score_threshold", None)
+            raise ValueError(
+                "Unsupported document type: no class met min_score_threshold="
+                f"{threshold}. Scores={classification.scores}"
+            )
 
         extractor = EXTRACTOR_REGISTRY[classification.document_type]
         raw_fields = extractor.extract(ocr_result)

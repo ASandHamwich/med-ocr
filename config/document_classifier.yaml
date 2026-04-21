@@ -46,8 +46,30 @@ classes:
       dear doctor: 5
       dear dr: 4
       yours sincerely: 3
+      thank you for seeing: 5
+      kindly assist: 4
+      kind regards: 4
+      pt.: 2
+      dr.: 2
+      dear: 1
 
     regex:
       - pattern: "\\brefer(?:ral|red)?\\b"
         weight: 5
         label: "regex:referral"
+
+      - pattern: "\\bpt\\.?\\b"
+        weight: 2
+        label: "regex:pt"
+
+      - pattern: "\\bkind regards\\b"
+        weight: 3
+        label: "regex:kind_regards"
+
+      - pattern: "\\bthank you for seeing\\b"
+        weight: 5
+        label: "regex:thank_you_for_seeing"
+
+      - pattern: "\\bkindly assist\\b"
+        weight: 4
+        label: "regex:kindly_assist"

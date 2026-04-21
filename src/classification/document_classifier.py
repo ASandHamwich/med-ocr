@@ -80,10 +80,19 @@ class DocumentClassifier:
         # Computing scores
         best_type = max(scores, key=scores.get)
         best_score = scores[best_type]
-        logger.info(f"Classification | Best Score: {best_score} ({best_type})")
+        logger.info(
+            "Classification | Best Score: %s (%s) | Scores: %s | Threshold: %s",
+            best_score,
+            best_type,
+            scores,
+            self.min_score_threshold,
+        )
 
         # If minimum threshold cannot be met
         if best_score < self.min_score_threshold:
+            logger.warning(
+                "Classification below threshold; returning unsupported document type. Check your classification rules."
+            )
             return ClassificationResult(
                 document_type=None,
                 scores=scores,
