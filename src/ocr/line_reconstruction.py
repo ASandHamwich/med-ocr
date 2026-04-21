@@ -1,5 +1,7 @@
 """Shared line reconstruction helpers for OCR span outputs."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from statistics import median
 
@@ -109,6 +111,7 @@ def reconstruct_lines_from_spans(
     Returns:
         list[OCRLine]: Reconstructed lines sorted top-to-bottom.
     """
+    # Ignore empty/invalid spans up front to keep clustering logic deterministic.
     eligible = [
         span
         for span in spans
@@ -121,11 +124,14 @@ def reconstruct_lines_from_spans(
     tolerance = (
         y_tolerance
         if y_tolerance is not None
+        # Auto tolerance scales with typical text height, then clamped to avoid
+        # over-merging large layouts and over-splitting compact scans.
         else max(8.0, min(25.0, median(heights) * 0.6))
         if heights
         else 12.0
     )
 
+    # Process spans top-to-bottom (with x tiebreaker) for stable cluster assignment.
     sorted_spans = sorted(
         eligible,
         key=lambda span: (_bbox_center_y(span.bbox), _bbox_bounds(span.bbox)[0]),
@@ -137,15 +143,20 @@ def reconstruct_lines_from_spans(
         span_y = _bbox_center_y(span.bbox)
         assigned_cluster = None
 
+        # First-fit strategy: assign to the first existing line cluster whose
+        # center_y is close enough to this span's center.
         for cluster in clusters:
             if abs(span_y - cluster.center_y) <= tolerance:
                 assigned_cluster = cluster
                 break
 
         if assigned_cluster is None:
+            # No compatible cluster -> start a new line cluster.
             clusters.append(_LineCluster(center_y=span_y, spans=[span]))
         else:
             assigned_cluster.spans.append(span)
+            # Recompute cluster center so later spans compare against updated
+            # line position, improving robustness on slightly slanted lines.
             assigned_cluster.center_y = sum(
                 _bbox_center_y(s.bbox)
                 for s in assigned_cluster.spans
@@ -155,6 +166,7 @@ def reconstruct_lines_from_spans(
     lines: list[OCRLine] = []
 
     for cluster in clusters:
+        # Within each line cluster, restore reading order from left to right.
         ordered_spans = sorted(
             cluster.spans,
             key=lambda span: _bbox_bounds(span.bbox)[0],
@@ -169,11 +181,13 @@ def reconstruct_lines_from_spans(
             OCRLine(
                 text=line_text,
                 spans=ordered_spans,
+                # Line bbox is the minimal axis-aligned box enclosing all spans.
                 bbox=_merge_bboxes(ordered_spans),
                 page_number=page_number,
             )
         )
 
+    # Final output order is top-to-bottom for downstream extraction logic.
     return sorted(
         lines,
         key=lambda line: _bbox_bounds(line.bbox)[1] if line.bbox else float("inf"),
