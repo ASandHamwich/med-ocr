@@ -22,6 +22,6 @@ class DocumentPipeline(Protocol):
         content_type: str | None,
         *,
         trace_id: str | None = None,
-    ) -> tuple[str, dict[str, Any], float]:
+    ) -> tuple[str, dict[str, Any], float, dict[str, float]]:
         """Run a pipeline on uploaded document bytes."""
         ...

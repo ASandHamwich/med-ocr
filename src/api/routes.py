@@ -42,21 +42,24 @@ async def ocr_endpoint(
             file.content_type,
             len(file_bytes),
         )
-        document_type, final_json, total_time = dispatcher.run_uploaded_document(
-            selected_pipeline,
-            file_bytes=file_bytes,
-            filename=file.filename,
-            content_type=file.content_type,
-            trace_id=trace_id,
+        document_type, final_json, total_time, stage_timings = (
+            dispatcher.run_uploaded_document(
+                selected_pipeline,
+                file_bytes=file_bytes,
+                filename=file.filename,
+                content_type=file.content_type,
+                trace_id=trace_id,
+            )
         )
 
         logger.info(
-            "Document request completed | trace_id=%s | pipeline=%s | filename=%s | document_type=%s | total_time=%.2fs | finalJson=%s",
+            "Document request completed | trace_id=%s | pipeline=%s | filename=%s | document_type=%s | total_time=%.2fs | stage_timings=%s | finalJson=%s",
             trace_id,
             selected_pipeline,
             file.filename,
             document_type,
             total_time,
+            {key: round(value, 4) for key, value in stage_timings.items()},
             final_json,
         )
 
@@ -64,9 +67,11 @@ async def ocr_endpoint(
             {
                 "message": "Processing completed.",
                 "result": {
-                    "pipeline": selected_pipeline,
                     "document_type": document_type,
                     "total_time": round(total_time, 2),
+                    "stage_timings": {
+                        key: round(value, 4) for key, value in stage_timings.items()
+                    },
                     "finalJson": final_json,
                 },
             }

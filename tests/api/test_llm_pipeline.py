@@ -63,7 +63,7 @@ def test_llm_pipeline_runs_classification_and_extraction() -> None:
         llm_client=client,
     )
 
-    doc_type, final_json, elapsed = pipeline.run([_image()])
+    doc_type, final_json, elapsed, stage_timings = pipeline.run([_image()])
 
     assert doc_type == "receipt"
     assert final_json["claimant_name"] == "JOHN DOE"
@@ -71,6 +71,9 @@ def test_llm_pipeline_runs_classification_and_extraction() -> None:
     assert final_json["tax_amount"] == 365
     assert final_json["total_amount"] == 4928
     assert elapsed >= 0.0
+    assert stage_timings["classification"] >= 0.0
+    assert stage_timings["extraction"] >= 0.0
+    assert stage_timings["normalization"] >= 0.0
     assert client.calls == 2
 
 
@@ -81,11 +84,12 @@ def test_llm_pipeline_returns_unsupported_without_extraction_call() -> None:
         llm_client=client,
     )
 
-    doc_type, final_json, elapsed = pipeline.run([_image()])
+    doc_type, final_json, elapsed, stage_timings = pipeline.run([_image()])
 
     assert doc_type == "unsupported"
     assert final_json == {}
     assert elapsed >= 0.0
+    assert stage_timings["classification"] >= 0.0
     assert client.calls == 1
 
 
@@ -108,7 +112,7 @@ def test_llm_pipeline_can_load_uploaded_image_document() -> None:
         llm_client=client,
     )
 
-    doc_type, final_json, _ = pipeline.run_uploaded_document(
+    doc_type, final_json, _, stage_timings = pipeline.run_uploaded_document(
         file_bytes=_png_bytes(),
         filename="sample.png",
         content_type="image/png",
@@ -117,3 +121,5 @@ def test_llm_pipeline_can_load_uploaded_image_document() -> None:
     assert doc_type == "referral_letter"
     assert final_json["claimant_name"] == "JOHN DOE"
     assert final_json["signature_presence"] is False
+    assert stage_timings["document_loading"] >= 0.0
+    assert stage_timings["classification"] >= 0.0

@@ -122,7 +122,7 @@ class LLMPipeline:
         pages: list[Image.Image],
         *,
         trace_id: str | None = None,
-    ) -> tuple[DocumentType, dict[str, Any], float]:
+    ) -> tuple[DocumentType, dict[str, Any], float, dict[str, float]]:
         """
         Run LLM classification + extraction + normalization for a loaded document.
 
@@ -131,7 +131,8 @@ class LLMPipeline:
             trace_id (str | None): Optional trace id to correlate logs across stages.
 
         Returns:
-            tuple[DocumentType, dict[str, Any], float]: Classified type, normalized payload, and runtime seconds.
+            tuple[DocumentType, dict[str, Any], float, dict[str, float]]: Classified type,
+            normalized payload, total runtime seconds, and per-stage timings.
         """
         if not pages:
             raise ValueError("No pages were loaded from the uploaded document.")
@@ -139,6 +140,7 @@ class LLMPipeline:
         run_id = trace_id or uuid4().hex[:8]
         start_time = time.perf_counter()
         selected_pages = pages[: self.max_pages]
+        stage_timings: dict[str, float] = {}
 
         logger.info(
             "LLM pipeline [%s] started | pages=%s | using_pages=%s",
@@ -161,6 +163,7 @@ class LLMPipeline:
                 page_images=selected_pages,
             )
             classification_elapsed = time.perf_counter() - classification_start
+            stage_timings["classification"] = classification_elapsed
             logger.info(
                 "LLM pipeline [%s] stage=classification_response | elapsed=%.2fs",
                 run_id,
@@ -173,7 +176,11 @@ class LLMPipeline:
             )
 
             logger.info("LLM pipeline [%s] stage=classification_validation", run_id)
+            classification_validation_start = time.perf_counter()
             classification = validate_llm_classification(classification_payload)
+            stage_timings["classification_validation"] = (
+                time.perf_counter() - classification_validation_start
+            )
             logger.info(
                 "LLM pipeline [%s] stage=classification_completed | document_type=%s",
                 run_id,
@@ -187,7 +194,7 @@ class LLMPipeline:
                     run_id,
                     total_time,
                 )
-                return "unsupported", {}, total_time
+                return "unsupported", {}, total_time, stage_timings
 
             logger.info(
                 "LLM pipeline [%s] stage=extraction_request | document_type=%s",
@@ -204,6 +211,7 @@ class LLMPipeline:
                 page_images=selected_pages,
             )
             extraction_elapsed = time.perf_counter() - extraction_start
+            stage_timings["extraction"] = extraction_elapsed
             logger.info(
                 "LLM pipeline [%s] stage=extraction_response | elapsed=%.2fs",
                 run_id,
@@ -216,12 +224,18 @@ class LLMPipeline:
             )
 
             logger.info("LLM pipeline [%s] stage=extraction_validation", run_id)
+            extraction_validation_start = time.perf_counter()
             extracted = validate_llm_extraction(
                 classification.document_type,
                 extraction_payload,
             )
+            stage_timings["extraction_validation"] = (
+                time.perf_counter() - extraction_validation_start
+            )
             logger.info("LLM pipeline [%s] stage=normalization", run_id)
+            normalization_start = time.perf_counter()
             final_json = normalize_llm_output(extracted.document_type, extracted.fields)
+            stage_timings["normalization"] = time.perf_counter() - normalization_start
             total_time = time.perf_counter() - start_time
 
             logger.info(
@@ -235,7 +249,7 @@ class LLMPipeline:
                 run_id,
                 sorted(final_json.keys()),
             )
-            return extracted.document_type, final_json, total_time
+            return extracted.document_type, final_json, total_time, stage_timings
         except Exception:
             logger.exception("LLM pipeline [%s] failed", run_id)
             raise
@@ -247,7 +261,7 @@ class LLMPipeline:
         content_type: str | None,
         *,
         trace_id: str | None = None,
-    ) -> tuple[DocumentType, dict[str, Any], float]:
+    ) -> tuple[DocumentType, dict[str, Any], float, dict[str, float]]:
         """
         Load uploaded file and process it through LLM pipeline.
 
@@ -258,7 +272,8 @@ class LLMPipeline:
             trace_id (str | None): Optional trace id to correlate logs across API and pipeline.
 
         Returns:
-            tuple[DocumentType, dict[str, Any], float]: Classified type, normalized payload, and runtime seconds.
+            tuple[DocumentType, dict[str, Any], float, dict[str, float]]: Classified type,
+            normalized payload, total runtime, and per-stage timings.
         """
         run_id = trace_id or uuid4().hex[:8]
         logger.info(
@@ -268,6 +283,7 @@ class LLMPipeline:
             content_type,
             len(file_bytes),
         )
+        document_loading_start = time.perf_counter()
         pages = load_document(
             file_bytes=file_bytes,
             filename=filename or "uploaded_document",
@@ -275,6 +291,7 @@ class LLMPipeline:
             dpi=self.pdf_dpi,
             format=self.pdf_format,
         )
+        document_loading_elapsed = time.perf_counter() - document_loading_start
         logger.info(
             "LLM pipeline [%s] stage=document_rendering_completed | rendered_pages=%s | dpi=%s | format=%s",
             run_id,
@@ -282,4 +299,9 @@ class LLMPipeline:
             self.pdf_dpi,
             self.pdf_format,
         )
-        return self.run(pages, trace_id=run_id)
+        document_type, final_json, total_time, stage_timings = self.run(
+            pages,
+            trace_id=run_id,
+        )
+        stage_timings = {"document_loading": document_loading_elapsed, **stage_timings}
+        return document_type, final_json, total_time, stage_timings

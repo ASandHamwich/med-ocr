@@ -1,9 +1,9 @@
 # Select between classical OCR or LLM pipelines
 api:
-  default_pipeline: llm
+  default_pipeline: ocr
 
 ocr:
-  engine: paddle
+  engine: tesseract
 
   document_loading:
     # PDF rasterization settings used by pdf2image.convert_from_bytes(...)

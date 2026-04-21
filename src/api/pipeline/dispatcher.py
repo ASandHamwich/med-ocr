@@ -56,7 +56,7 @@ class PipelineDispatcher:
         filename: str | None,
         content_type: str | None,
         trace_id: str | None = None,
-    ) -> tuple[str, dict[str, Any], float]:
+    ) -> tuple[str, dict[str, Any], float, dict[str, float]]:
         """
         Run a document through the selected pipeline.
 
@@ -68,7 +68,8 @@ class PipelineDispatcher:
             trace_id (str | None): Optional trace id to correlate request logs.
 
         Returns:
-            tuple[str, dict, float]: Document type, normalized payload, and elapsed time.
+            tuple[str, dict[str, Any], float, dict[str, float]]: Document type,
+            normalized payload, total elapsed time, and per-stage elapsed timings.
         """
         logger.info(
             "Dispatching request | trace_id=%s | pipeline=%s",
