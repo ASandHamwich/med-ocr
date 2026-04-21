@@ -99,6 +99,8 @@ parse_list_record() {
   local file_path="$raw_line"
   local gt_spec=""
 
+  # Prefer "|" as explicit delimiter; fallback to first comma for backwards
+  # compatibility with older list-file formats.
   if [[ "$raw_line" == *"|"* ]]; then
     file_path="${raw_line%%|*}"
     gt_spec="${raw_line#*|}"
@@ -324,6 +326,7 @@ for index in "${!input_files[@]}"; do
     gt_source="none"
   fi
 
+  # Per-line GT spec overrides any global --gt-json/--gt-json-file input.
   if [[ -n "$line_gt_spec" ]]; then
     if [[ "$line_gt_spec" == @* ]]; then
       line_gt_file="${line_gt_spec#@}"

@@ -264,6 +264,7 @@ def evaluate_run(
         expected_doc_type = document.get("ground_truth_document_type")
         classification_correct: int | None
         if expected_doc_type is None:
+            # No gold document type means "not evaluated", not "incorrect".
             classification_correct = None
         else:
             classification_correct = int(

@@ -202,6 +202,7 @@ async def ocr_endpoint(
             ground_truth_json
         )
         explicit_document_type = _optional_nonempty(ground_truth_document_type)
+        # Explicit form field wins over wrapped JSON document_type when both exist.
         effective_ground_truth_document_type = (
             explicit_document_type or inferred_document_type
         )
@@ -250,6 +251,8 @@ async def ocr_endpoint(
 
         evaluation_run_id: int | None = None
         try:
+            # Evaluation persistence is best-effort by design. Request success
+            # should not depend on SQLite availability.
             evaluation_run_id = _persist_request_evaluation(
                 trace_id=trace_id,
                 settings=evaluation_settings,
