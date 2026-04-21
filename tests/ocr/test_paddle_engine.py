@@ -125,20 +125,17 @@ def test_paddle_run_page_uses_predict_and_maps_output_schema(
         def predict(self, array, **kwargs: Any):
             captured["array_shape"] = array.shape
             captured["kwargs"] = kwargs
-            return [[
-                (
-                    [(0, 0), (10, 0), (10, 5), (0, 5)],
-                    ("hello", 0.9),
-                ),
-                (
-                    [(12, 0), (20, 0), (20, 5), (12, 5)],
-                    ("   ", 0.1),
-                ),
-                (
-                    [(0, 8), (10, 8), (10, 14), (0, 14)],
-                    ("world", 0.7),
-                ),
-            ]]
+            return [
+                {
+                    "dt_polys": [
+                        [(0, 0), (10, 0), (10, 5), (0, 5)],
+                        [(12, 0), (20, 0), (20, 5), (12, 5)],
+                        [(0, 8), (10, 8), (10, 14), (0, 14)],
+                    ],
+                    "rec_texts": ["hello", "   ", "world"],
+                    "rec_scores": [0.9, 0.1, 0.7],
+                }
+            ]
 
     monkeypatch.setattr(paddle_module, "PaddleOCR", FakePaddleOCR)
 

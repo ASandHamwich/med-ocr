@@ -14,7 +14,6 @@ from src.preprocessing.image_preprocessing import (
 )
 from src.preprocessing.pipeline import (
     build_preprocessor_for_engine,
-    build_preprocessor_from_config,
     should_apply_step,
 )
 
@@ -118,7 +117,7 @@ def test_should_apply_step_raises_for_unknown_step() -> None:
         should_apply_step("sharpen", "check", _metrics(), _thresholds())
 
 
-def test_build_preprocessor_from_config_respects_grayscale_flag() -> None:
+def test_build_preprocessor_for_engine_supports_flat_profile_grayscale_flag() -> None:
     config = {
         "preprocessing": {
             "grayscale": False,
@@ -130,12 +129,12 @@ def test_build_preprocessor_from_config_respects_grayscale_flag() -> None:
         "thresholds": _thresholds(),
     }
 
-    preprocessor = build_preprocessor_from_config(config, _metrics())
+    preprocessor = build_preprocessor_for_engine("default", config, _metrics())
 
     assert [type(stage) for stage in preprocessor.stages] == [ContrastStage]
 
 
-def test_build_preprocessor_from_config_adds_check_based_stages_and_deskew_threshold() -> None:
+def test_build_preprocessor_for_engine_supports_flat_profile_check_steps() -> None:
     thresholds = _thresholds()
     config = {
         "preprocessing": {
@@ -149,7 +148,7 @@ def test_build_preprocessor_from_config_adds_check_based_stages_and_deskew_thres
     }
     metrics = _metrics(skew=4.0, noise=12.0, blur_score=15.0, contrast=10.0)
 
-    preprocessor = build_preprocessor_from_config(config, metrics)
+    preprocessor = build_preprocessor_for_engine("default", config, metrics)
 
     assert [type(stage) for stage in preprocessor.stages] == [
         GrayscaleStage,
@@ -162,7 +161,7 @@ def test_build_preprocessor_from_config_adds_check_based_stages_and_deskew_thres
     assert deskew_stage.threshold == thresholds["skew_abs"]
 
 
-def test_build_preprocessor_from_config_can_return_no_stages() -> None:
+def test_build_preprocessor_for_engine_flat_profile_can_return_no_stages() -> None:
     config = {
         "preprocessing": {
             "grayscale": False,
@@ -174,7 +173,7 @@ def test_build_preprocessor_from_config_can_return_no_stages() -> None:
         "thresholds": _thresholds(),
     }
 
-    preprocessor = build_preprocessor_from_config(config, _metrics())
+    preprocessor = build_preprocessor_for_engine("default", config, _metrics())
 
     assert preprocessor.stages == []
 
