@@ -1,11 +1,14 @@
 """LLM-first document processing pipeline."""
 
+from __future__ import annotations
+
 import time
-from uuid import uuid4
 from typing import Any
+from uuid import uuid4
 
 from PIL import Image
 
+from src.api.pipeline.base import StageTimings
 from src.llm.base import BaseLLMClient
 from src.llm.litellm_client import LiteLLMClient
 from src.llm.prompts import (
@@ -14,7 +17,7 @@ from src.llm.prompts import (
     get_system_prompt,
     load_prompt_config,
 )
-from src.llm.schemas import DocumentType
+from src.llm.schemas import DocumentType, LLMClassificationResult, LLMExtractionResult
 from src.llm.validation import (
     normalize_llm_output,
     validate_llm_classification,
@@ -56,9 +59,7 @@ class LLMPipeline:
             "prompt_config_path",
             "config/llm_prompts.yaml",
         )
-        self.prompt_config = load_prompt_config(
-            self.prompt_config_path
-        )
+        self.prompt_config = load_prompt_config(self.prompt_config_path)
 
         self._client = llm_client
 
@@ -117,12 +118,172 @@ class LLMPipeline:
         """
         return [page.size for page in pages]
 
+    def _run_classification_request(
+        self,
+        pages: list[Image.Image],
+        run_id: str,
+        stage_timings: StageTimings,
+    ) -> dict[str, Any]:
+        """
+        Send the classification request to the LLM and record elapsed timing.
+
+        Args:
+            pages (list[Image.Image]): Selected page images passed to the LLM.
+            run_id (str): Correlation id used in pipeline logs.
+            stage_timings (StageTimings): Mutable timing map updated in place.
+
+        Returns:
+            dict[str, Any]: Raw JSON payload returned by the LLM client.
+        """
+        logger.info("LLM pipeline [%s] stage=classification_request", run_id)
+        classification_start = time.perf_counter()
+        classification_payload = self.client.complete_json(
+            system_prompt=get_system_prompt(self.prompt_config),
+            user_prompt=build_classification_prompt(self.prompt_config),
+            page_images=pages,
+        )
+        classification_elapsed = time.perf_counter() - classification_start
+        stage_timings["classification"] = classification_elapsed
+        logger.info(
+            "LLM pipeline [%s] stage=classification_response | elapsed=%.2fs",
+            run_id,
+            classification_elapsed,
+        )
+        logger.debug(
+            "LLM pipeline [%s] classification_payload_keys=%s",
+            run_id,
+            sorted(classification_payload.keys()),
+        )
+        return classification_payload
+
+    def _validate_classification(
+        self,
+        payload: dict[str, Any],
+        run_id: str,
+        stage_timings: StageTimings,
+    ) -> LLMClassificationResult:
+        """
+        Validate and coerce classification payload into canonical schema.
+
+        Args:
+            payload (dict[str, Any]): Raw LLM classification response payload.
+            run_id (str): Correlation id used in pipeline logs.
+            stage_timings (StageTimings): Mutable timing map updated in place.
+
+        Returns:
+            LLMClassificationResult: Typed classification result.
+        """
+        logger.info("LLM pipeline [%s] stage=classification_validation", run_id)
+        validation_start = time.perf_counter()
+        classification = validate_llm_classification(payload)
+        stage_timings["classification_validation"] = (
+            time.perf_counter() - validation_start
+        )
+        logger.info(
+            "LLM pipeline [%s] stage=classification_completed | document_type=%s",
+            run_id,
+            classification.document_type,
+        )
+        return classification
+
+    def _run_extraction_request(
+        self,
+        document_type: DocumentType,
+        pages: list[Image.Image],
+        run_id: str,
+        stage_timings: StageTimings,
+    ) -> dict[str, Any]:
+        """
+        Send a document-type-specific extraction request to the LLM.
+
+        Args:
+            document_type (DocumentType): Classified document label.
+            pages (list[Image.Image]): Selected page images passed to the LLM.
+            run_id (str): Correlation id used in pipeline logs.
+            stage_timings (StageTimings): Mutable timing map updated in place.
+
+        Returns:
+            dict[str, Any]: Raw extraction payload returned by the LLM client.
+        """
+        logger.info(
+            "LLM pipeline [%s] stage=extraction_request | document_type=%s",
+            run_id,
+            document_type,
+        )
+        extraction_start = time.perf_counter()
+        extraction_payload = self.client.complete_json(
+            system_prompt=get_system_prompt(self.prompt_config),
+            user_prompt=build_extraction_prompt(document_type, self.prompt_config),
+            page_images=pages,
+        )
+        extraction_elapsed = time.perf_counter() - extraction_start
+        stage_timings["extraction"] = extraction_elapsed
+        logger.info(
+            "LLM pipeline [%s] stage=extraction_response | elapsed=%.2fs",
+            run_id,
+            extraction_elapsed,
+        )
+        logger.debug(
+            "LLM pipeline [%s] extraction_payload_keys=%s",
+            run_id,
+            sorted(extraction_payload.keys()),
+        )
+        return extraction_payload
+
+    def _validate_extraction(
+        self,
+        document_type: DocumentType,
+        payload: dict[str, Any],
+        run_id: str,
+        stage_timings: StageTimings,
+    ) -> LLMExtractionResult:
+        """
+        Validate and coerce extraction payload into canonical schema.
+
+        Args:
+            document_type (DocumentType): Classified document label.
+            payload (dict[str, Any]): Raw LLM extraction response payload.
+            run_id (str): Correlation id used in pipeline logs.
+            stage_timings (StageTimings): Mutable timing map updated in place.
+
+        Returns:
+            LLMExtractionResult: Typed extraction result for normalization.
+        """
+        logger.info("LLM pipeline [%s] stage=extraction_validation", run_id)
+        validation_start = time.perf_counter()
+        extracted = validate_llm_extraction(document_type, payload)
+        stage_timings["extraction_validation"] = time.perf_counter() - validation_start
+        return extracted
+
+    def _run_normalization(
+        self,
+        extracted: LLMExtractionResult,
+        run_id: str,
+        stage_timings: StageTimings,
+    ) -> dict[str, Any]:
+        """
+        Normalize validated extraction fields into final API response shape.
+
+        Args:
+            extracted (LLMExtractionResult): Typed extraction payload.
+            run_id (str): Correlation id used in pipeline logs.
+            stage_timings (StageTimings): Mutable timing map updated in place.
+
+        Returns:
+            dict[str, Any]: Final normalized API payload.
+        """
+        logger.info("LLM pipeline [%s] stage=normalization", run_id)
+        normalization_start = time.perf_counter()
+        final_json = normalize_llm_output(extracted.document_type, extracted.fields)
+        stage_timings["normalization"] = time.perf_counter() - normalization_start
+        return final_json
+
     def run(
         self,
         pages: list[Image.Image],
         *,
         trace_id: str | None = None,
-    ) -> tuple[DocumentType, dict[str, Any], float, dict[str, float]]:
+    ) -> tuple[DocumentType, dict[str, Any], float, StageTimings]:
         """
         Run LLM classification + extraction + normalization for a loaded document.
 
@@ -131,7 +292,7 @@ class LLMPipeline:
             trace_id (str | None): Optional trace id to correlate logs across stages.
 
         Returns:
-            tuple[DocumentType, dict[str, Any], float, dict[str, float]]: Classified type,
+            tuple[DocumentType, dict[str, Any], float, StageTimings]: Classified type,
             normalized payload, total runtime seconds, and per-stage timings.
         """
         if not pages:
@@ -140,7 +301,7 @@ class LLMPipeline:
         run_id = trace_id or uuid4().hex[:8]
         start_time = time.perf_counter()
         selected_pages = pages[: self.max_pages]
-        stage_timings: dict[str, float] = {}
+        stage_timings: StageTimings = {}
 
         logger.info(
             "LLM pipeline [%s] started | pages=%s | using_pages=%s",
@@ -155,39 +316,21 @@ class LLMPipeline:
         )
 
         try:
-            logger.info("LLM pipeline [%s] stage=classification_request", run_id)
-            classification_start = time.perf_counter()
-            classification_payload = self.client.complete_json(
-                system_prompt=get_system_prompt(self.prompt_config),
-                user_prompt=build_classification_prompt(self.prompt_config),
-                page_images=selected_pages,
-            )
-            classification_elapsed = time.perf_counter() - classification_start
-            stage_timings["classification"] = classification_elapsed
-            logger.info(
-                "LLM pipeline [%s] stage=classification_response | elapsed=%.2fs",
+            # Stage 1: Classification
+            classification_payload = self._run_classification_request(
+                selected_pages,
                 run_id,
-                classification_elapsed,
+                stage_timings,
             )
-            logger.debug(
-                "LLM pipeline [%s] classification_payload_keys=%s",
+            # Validation
+            classification = self._validate_classification(
+                classification_payload,
                 run_id,
-                sorted(classification_payload.keys()),
-            )
-
-            logger.info("LLM pipeline [%s] stage=classification_validation", run_id)
-            classification_validation_start = time.perf_counter()
-            classification = validate_llm_classification(classification_payload)
-            stage_timings["classification_validation"] = (
-                time.perf_counter() - classification_validation_start
-            )
-            logger.info(
-                "LLM pipeline [%s] stage=classification_completed | document_type=%s",
-                run_id,
-                classification.document_type,
+                stage_timings,
             )
 
             if classification.document_type == "unsupported":
+                # Unsupported short-circuits extraction/normalization and returns an empty payload.
                 total_time = time.perf_counter() - start_time
                 logger.info(
                     "LLM pipeline [%s] completed | document_type=unsupported | total_time=%.2fs",
@@ -196,46 +339,22 @@ class LLMPipeline:
                 )
                 return "unsupported", {}, total_time, stage_timings
 
-            logger.info(
-                "LLM pipeline [%s] stage=extraction_request | document_type=%s",
-                run_id,
+            # Stage 2: Extraction
+            extraction_payload = self._run_extraction_request(
                 classification.document_type,
-            )
-            extraction_start = time.perf_counter()
-            extraction_payload = self.client.complete_json(
-                system_prompt=get_system_prompt(self.prompt_config),
-                user_prompt=build_extraction_prompt(
-                    classification.document_type,
-                    self.prompt_config,
-                ),
-                page_images=selected_pages,
-            )
-            extraction_elapsed = time.perf_counter() - extraction_start
-            stage_timings["extraction"] = extraction_elapsed
-            logger.info(
-                "LLM pipeline [%s] stage=extraction_response | elapsed=%.2fs",
+                selected_pages,
                 run_id,
-                extraction_elapsed,
+                stage_timings,
             )
-            logger.debug(
-                "LLM pipeline [%s] extraction_payload_keys=%s",
-                run_id,
-                sorted(extraction_payload.keys()),
-            )
-
-            logger.info("LLM pipeline [%s] stage=extraction_validation", run_id)
-            extraction_validation_start = time.perf_counter()
-            extracted = validate_llm_extraction(
+            # Validation
+            extracted = self._validate_extraction(
                 classification.document_type,
                 extraction_payload,
+                run_id,
+                stage_timings,
             )
-            stage_timings["extraction_validation"] = (
-                time.perf_counter() - extraction_validation_start
-            )
-            logger.info("LLM pipeline [%s] stage=normalization", run_id)
-            normalization_start = time.perf_counter()
-            final_json = normalize_llm_output(extracted.document_type, extracted.fields)
-            stage_timings["normalization"] = time.perf_counter() - normalization_start
+            # Stage 3: Normalisation
+            final_json = self._run_normalization(extracted, run_id, stage_timings)
             total_time = time.perf_counter() - start_time
 
             logger.info(
@@ -261,7 +380,7 @@ class LLMPipeline:
         content_type: str | None,
         *,
         trace_id: str | None = None,
-    ) -> tuple[DocumentType, dict[str, Any], float, dict[str, float]]:
+    ) -> tuple[DocumentType, dict[str, Any], float, StageTimings]:
         """
         Load uploaded file and process it through LLM pipeline.
 
@@ -272,7 +391,7 @@ class LLMPipeline:
             trace_id (str | None): Optional trace id to correlate logs across API and pipeline.
 
         Returns:
-            tuple[DocumentType, dict[str, Any], float, dict[str, float]]: Classified type,
+            tuple[DocumentType, dict[str, Any], float, StageTimings]: Classified type,
             normalized payload, total runtime, and per-stage timings.
         """
         run_id = trace_id or uuid4().hex[:8]
