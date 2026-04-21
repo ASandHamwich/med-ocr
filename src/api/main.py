@@ -1,7 +1,7 @@
 """FastAPI application entrypoint and startup resource initialization."""
 
 from contextlib import asynccontextmanager
-from typing import cast
+from typing import AsyncIterator, cast
 
 from fastapi import FastAPI
 
@@ -16,7 +16,7 @@ from src.utils.logger import setup_logging
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """
     Configure logging and initialize shared resources for API request handling.
 
@@ -26,15 +26,19 @@ async def lifespan(app: FastAPI):
     Yields:
         None: Returns control to FastAPI after startup setup.
     """
+    # Set up logging
     logger = setup_logging()
     logger.info("Initialising resources...")
 
+    # Set up OCR engine (PaddleOCR or Tesseract, accordingly to config)
     ocr_config = load_yaml_config("config/ocr.yaml")
     app.state.ocr_engine = build_ocr_engine(ocr_config)
-
+    
+    # Initialise document classifier
     classifier_config = load_yaml_config("config/document_classifier.yaml")
     app.state.classifier = DocumentClassifier(classifier_config)
 
+    # Initialise OCR pipeline
     app.state.preprocessing_config = load_yaml_config("config/preprocessing.yaml")
     app.state.ocr_pipeline = OCRPipeline(
         ocr_engine=app.state.ocr_engine,
@@ -42,17 +46,21 @@ async def lifespan(app: FastAPI):
         preprocessing_config=app.state.preprocessing_config,
         document_loading_config=ocr_config.get("ocr", {}).get("document_loading", {}),
     )
+
+    # Initialise LLM pipeline
     app.state.llm_pipeline = LLMPipeline(
         llm_config=ocr_config.get("llm", {}),
         document_loading_config=ocr_config.get("ocr", {}).get("document_loading", {}),
     )
-
+    
+    # Set default pipeline according to config
     default_pipeline = (
         str(ocr_config.get("api", {}).get("default_pipeline", "ocr")).strip().lower()
     )
     if default_pipeline not in {"ocr", "llm"}:
         raise ValueError("config api.default_pipeline must be either 'ocr' or 'llm'")
-
+    
+    # Set pipeline dispatcher
     app.state.pipeline_dispatcher = PipelineDispatcher(
         ocr_pipeline=app.state.ocr_pipeline,
         llm_pipeline=app.state.llm_pipeline,

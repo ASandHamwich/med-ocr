@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
+StageTimings = dict[str, float]
+
 
 class DocumentPipeline(Protocol):
     """
@@ -22,6 +24,6 @@ class DocumentPipeline(Protocol):
         content_type: str | None,
         *,
         trace_id: str | None = None,
-    ) -> tuple[str, dict[str, Any], float, dict[str, float]]:
+    ) -> tuple[str, dict[str, Any], float, StageTimings]:
         """Run a pipeline on uploaded document bytes."""
         ...

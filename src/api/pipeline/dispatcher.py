@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from src.api.pipeline.base import DocumentPipeline
+from src.api.pipeline.base import DocumentPipeline, StageTimings
 from src.utils.logger import get_logger
 
 PipelineName = Literal["ocr", "llm"]
@@ -56,7 +56,7 @@ class PipelineDispatcher:
         filename: str | None,
         content_type: str | None,
         trace_id: str | None = None,
-    ) -> tuple[str, dict[str, Any], float, dict[str, float]]:
+    ) -> tuple[str, dict[str, Any], float, StageTimings]:
         """
         Run a document through the selected pipeline.
 
@@ -68,7 +68,7 @@ class PipelineDispatcher:
             trace_id (str | None): Optional trace id to correlate request logs.
 
         Returns:
-            tuple[str, dict[str, Any], float, dict[str, float]]: Document type,
+            tuple[str, dict[str, Any], float, StageTimings]: Document type,
             normalized payload, total elapsed time, and per-stage elapsed timings.
         """
         logger.info(

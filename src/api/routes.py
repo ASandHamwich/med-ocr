@@ -1,5 +1,7 @@
 """API route handlers for OCR document processing."""
 
+from __future__ import annotations
+
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, UploadFile
@@ -18,7 +20,7 @@ async def ocr_endpoint(
     file: UploadFile,
     pipeline: PipelineName | None = None,
     dispatcher: PipelineDispatcher = Depends(get_pipeline_dispatcher),
-):
+) -> JSONResponse:
     """
     Process an uploaded document through either OCR or LLM pipeline.
 
@@ -53,7 +55,8 @@ async def ocr_endpoint(
         )
 
         logger.info(
-            "Document request completed | trace_id=%s | pipeline=%s | filename=%s | document_type=%s | total_time=%.2fs | stage_timings=%s | finalJson=%s",
+            "Document request completed | trace_id=%s | pipeline=%s | filename=%s | "
+            "document_type=%s | total_time=%.2fs | stage_timings=%s | result=%s",
             trace_id,
             selected_pipeline,
             file.filename,
