@@ -5,3 +5,5 @@ __pycache__
 /logs/*.txt
 paths.txt
 .env
+*.sqlite3
+data/ground_truth/*.json
