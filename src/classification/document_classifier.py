@@ -23,6 +23,35 @@ class DocumentClassifier:
     Rule-based document classifier driven by YAML configuration.
     """
 
+    _PUNCT_TO_SPACE_TRANSLATION = str.maketrans(
+        {
+            # Curly/smart quotes and common OCR apostrophe variants.
+            "‘": " ",
+            "’": " ",
+            "‚": " ",
+            "‛": " ",
+            "“": " ",
+            "”": " ",
+            "„": " ",
+            "‟": " ",
+            "‹": " ",
+            "›": " ",
+            "«": " ",
+            "»": " ",
+            "`": " ",
+            "´": " ",
+            "'": " ",
+            '"': " ",
+            # Punctuation that frequently breaks phrase matching in OCR text.
+            ",": " ",
+            ";": " ",
+            ":": " ",
+            "|": " ",
+            "•": " ",
+            "·": " ",
+        }
+    )
+
     def __init__(self, config: dict[str, Any]):
         """
         Initialize a rule-based document classifier.
@@ -45,22 +74,41 @@ class DocumentClassifier:
         Returns:
             ClassificationResult: Predicted class, class scores, and matched features.
         """
-        text = self._normalize_text(ocr_result.full_text)
+        raw_text = ocr_result.full_text
+        text = self._normalize_text(raw_text)
 
         scores: dict[str, int] = {}
         matched_features: dict[str, list[str]] = {}
         
         logger.info("Classifying document...")
+        logger.debug(
+            "Classifier text normalization | raw_chars=%s | normalized_chars=%s",
+            len(raw_text),
+            len(text),
+        )
+        if raw_text[:240] != text[:240]:
+            logger.debug(
+                "Classifier text preview | raw=%r | normalized=%r",
+                raw_text[:240],
+                text[:240],
+            )
+
         for doc_type, rules in self.config["classes"].items():
             scores[doc_type] = 0
             matched_features[doc_type] = []
 
             # Keyword scoring
             for keyword, weight in rules.get("keywords", {}).items():
-                if keyword.lower() in text:
+                normalized_keyword = self._normalize_text(keyword)
+                if normalized_keyword and normalized_keyword in text:
                     scores[doc_type] += int(weight)
                     matched_features[doc_type].append(f"kw:{keyword}")
-                    logger.debug(f"Keyword Classification | {keyword} for {weight}")
+                    logger.debug(
+                        "Keyword Classification | raw=%s | normalized=%s | weight=%s",
+                        keyword,
+                        normalized_keyword,
+                        weight,
+                    )
 
             # Regex scoring
             for rule in rules.get("regex", []):
@@ -71,7 +119,12 @@ class DocumentClassifier:
                 if re.search(pattern, text, flags=re.IGNORECASE):
                     scores[doc_type] += weight
                     matched_features[doc_type].append(label)
-                    logger.debug(f"Pattern Classification | {pattern}, {label} for {weight}")
+                    logger.debug(
+                        "Pattern Classification | pattern=%s | label=%s | weight=%s",
+                        pattern,
+                        label,
+                        weight,
+                    )
 
         # Optional heuristics
         logger.debug("Classifier: Scoring by additional heuristics.")
@@ -209,11 +262,12 @@ class DocumentClassifier:
             text (str): Raw OCR text.
 
         Returns:
-            str: Lowercased text with collapsed whitespace.
+            str: Lowercased text with OCR-noise punctuation normalized.
         """
         text = text.lower()
-        text = re.sub(r"[ \t]+", " ", text)
-        text = re.sub(r"\n+", "\n", text)
+        text = text.translate(DocumentClassifier._PUNCT_TO_SPACE_TRANSLATION)
+        text = re.sub(r"(?<!\d)\.(?!\d)", " ", text)
+        text = re.sub(r"\s+", " ", text)
         return text.strip()
 
 

@@ -92,6 +92,52 @@ def test_classify_returns_none_when_best_score_is_below_threshold() -> None:
     assert result.scores["receipt"] < 20
 
 
+def test_normalize_text_handles_ocr_punctuation_noise() -> None:
+    normalized = DocumentClassifier._normalize_text(
+        "‘Thank you for seeing ; pt, Kind regards: DR.’"
+    )
+
+    assert normalized == "thank you for seeing pt kind regards dr"
+
+
+def test_classify_referral_with_noisy_punctuation_text() -> None:
+    config = {
+        "min_score_threshold": 5,
+        "classes": {
+            "receipt": {"keywords": {"invoice": 3}, "regex": []},
+            "medical_certificate": {
+                "keywords": {"medical certificate": 8},
+                "regex": [],
+            },
+            "referral_letter": {
+                "keywords": {
+                    "thank you for seeing": 3,
+                    "kind regards": 2,
+                    "pt.": 1,
+                },
+                "regex": [
+                    {
+                        "pattern": r"\bdr\.?\b",
+                        "weight": 1,
+                        "label": "regex:dr",
+                    }
+                ],
+            },
+        },
+    }
+    classifier = DocumentClassifier(config=config)
+
+    noisy_text = "‘Thank you for seeing the above pt, Kind regards, DR. SAMPLE LEE"
+    result = classifier.classify(_ocr_document(noisy_text))
+
+    assert result.document_type == "referral_letter"
+    assert result.scores["referral_letter"] >= 7
+    assert "kw:thank you for seeing" in result.matched_features["referral_letter"]
+    assert "kw:kind regards" in result.matched_features["referral_letter"]
+    assert "kw:pt." in result.matched_features["referral_letter"]
+    assert "regex:dr" in result.matched_features["referral_letter"]
+
+
 def test_receipt_money_heuristic_adds_bonus_score() -> None:
     classifier = DocumentClassifier(config=_base_config(min_score_threshold=0))
     result = classifier.classify(_ocr_document("1.00 2.00 3.00"))
