@@ -34,6 +34,14 @@ async def ocr_endpoint(
             content_type=file.content_type,
         )
 
+        logger.info(
+            "OCR request completed | filename=%s | document_type=%s | total_time=%.2fs | finalJson=%s",
+            file.filename,
+            document_type,
+            total_time,
+            final_json,
+        )
+
         return JSONResponse(
             {
                 "message": "Processing completed.",
