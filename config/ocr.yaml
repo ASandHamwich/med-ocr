@@ -1,9 +1,13 @@
+# Select between classical OCR or LLM pipelines
+api:
+  default_pipeline: llm
+
 ocr:
   engine: paddle
 
   document_loading:
     # PDF rasterization settings used by pdf2image.convert_from_bytes(...)
-    pdf_dpi: 200
+    pdf_dpi: 200 
     pdf_format: ppm
 
   paddle:
@@ -21,3 +25,19 @@ ocr:
     lang: eng
     psm: 6
     image_to_data_kwargs: {}
+
+llm:
+  # Set to false to hard-disable the LLM path while keeping OCR path available.
+  enabled: true
+  client: litellm
+  prompt_config_path: config/llm_prompts.yaml
+  model: gpt-4.1-mini
+  temperature: 0.0
+  max_tokens: 2000
+  timeout_seconds: 120
+  max_pages: 5
+
+  # Credentials are pulled from environment variables at runtime.
+  api_key_env: OPENAI_API_KEY
+  # api_base_env: OPENAI_BASE_URL
+  extra_completion_kwargs: {}
