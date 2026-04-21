@@ -1,4 +1,8 @@
-from typing import Any
+"""Engine-aware preprocessing pipeline construction utilities."""
+
+from __future__ import annotations
+
+from typing import Any, Callable
 
 from src.preprocessing.image_preprocessing import (
     ImagePreprocessor,
@@ -32,7 +36,7 @@ def _resolve_profile(
     *,
     engine_name: str,
     label: str,
-    validator,
+    validator: Callable[[dict[str, Any]], bool],
 ) -> dict[str, Any]:
     """
     Resolve flat or engine-specific profile payload to one profile mapping.
@@ -151,39 +155,36 @@ def should_apply_step(
     normalized_mode = mode.lower().strip() if isinstance(mode, str) else mode
 
     if normalized_mode is True or normalized_mode == "true":
-        logger.debug(f"Preprocessing step {step_name}: Config set to TRUE.")
+        logger.debug("Preprocessing step %s: Config set to TRUE.", step_name)
         return True
 
-    elif normalized_mode is False or normalized_mode == "false":
-        logger.debug(f"Preprocessing step {step_name}: Config set to FALSE.")
+    if normalized_mode is False or normalized_mode == "false":
+        logger.debug("Preprocessing step %s: Config set to FALSE.", step_name)
         return False
 
     if normalized_mode != "check":
         raise ValueError(f"Unsupported preprocessing mode for {step_name}: {mode}")
 
-    else:
-        logger.debug(f"Preprocessing step {step_name}: Config set to CHECK.")
-        # Checking against thresholds
-        if step_name == "deskew":
-            return abs(metrics.skew) > thresholds["skew_abs"]
+    logger.debug("Preprocessing step %s: Config set to CHECK.", step_name)
+    if step_name == "deskew":
+        return abs(metrics.skew) > thresholds["skew_abs"]
 
-        elif step_name == "denoise":
-            return metrics.noise > thresholds["noise_min"]
+    if step_name == "denoise":
+        return metrics.noise > thresholds["noise_min"]
 
-        elif step_name == "binarize":
-            return (
-                metrics.blur_score < thresholds["blur_min"]
-                or metrics.contrast < thresholds["contrast_min"]
-            )
+    if step_name == "binarize":
+        return (
+            metrics.blur_score < thresholds["blur_min"]
+            or metrics.contrast < thresholds["contrast_min"]
+        )
 
-        elif step_name == "contrast":
-            return metrics.contrast < thresholds["contrast_min"]
+    if step_name == "contrast":
+        return metrics.contrast < thresholds["contrast_min"]
 
-        elif step_name == "grayscale":
-            return True
-        
-        else:
-            raise ValueError(f"Unknown preprocessing step: {step_name}")
+    if step_name == "grayscale":
+        return True
+
+    raise ValueError(f"Unknown preprocessing step: {step_name}")
 
 
 def build_preprocessor_for_engine(
@@ -196,7 +197,8 @@ def build_preprocessor_for_engine(
 
     Args:
         engine_name (str): OCR engine identifier, for example `tesseract` or `paddle`.
-        config (dict[str, Any]): YAML preprocessing config mapping.
+        config (dict[str, Any]): YAML preprocessing config mapping (flat or
+            engine-scoped).
         metrics (PageQualityMetrics): Measured page quality metrics.
 
     Returns:
@@ -230,37 +232,3 @@ def build_preprocessor_for_engine(
         metrics,
         engine_name=engine_name,
     )
-
-
-def build_preprocessor_from_config(
-    config: dict[str, Any],
-    metrics: PageQualityMetrics,
-) -> ImagePreprocessor:
-    """
-    Backward-compatible helper for non-engine-specific preprocessing config.
-
-    Args:
-        config (dict[str, Any]): YAML preprocessing config mapping.
-        metrics (PageQualityMetrics): Measured page quality metrics.
-
-    Returns:
-        ImagePreprocessor: Preprocessing pipeline.
-    """
-    preprocessing_root = config.get("preprocessing")
-    thresholds_root = config.get("thresholds")
-
-    if not isinstance(preprocessing_root, dict):
-        raise ValueError("`preprocessing` section must be a mapping.")
-    if not isinstance(thresholds_root, dict):
-        raise ValueError("`thresholds` section must be a mapping.")
-
-    if _is_step_profile(preprocessing_root) and _is_threshold_profile(thresholds_root):
-        _validate_thresholds(thresholds_root, engine_name="default")
-        return _build_preprocessor(
-            preprocessing_root,
-            thresholds_root,
-            metrics,
-            engine_name="default",
-        )
-
-    return build_preprocessor_for_engine("default", config, metrics)

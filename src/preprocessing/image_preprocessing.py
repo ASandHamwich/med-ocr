@@ -1,65 +1,83 @@
+"""Reusable image preprocessing stages for OCR pipelines."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+
 import cv2
 import numpy as np
 from PIL import Image
-from abc import ABC, abstractmethod
-from src.utils.image_handling import pil_to_np, np_to_pil, ensure_grayscale
+
+from src.utils.image_handling import ensure_grayscale, np_to_pil, pil_to_np
 
 
 @dataclass
 class PreprocessMetadata:
+    """Metadata captured while applying preprocessing stages to a page."""
+
     steps_applied: list[str] = field(default_factory=list)
     skew_angle: float = 0.0
 
 
-# Base Class
 class PreprocessingStage(ABC):
+    """Base contract for one preprocessing stage."""
+
     name: str
 
     @abstractmethod
     def apply(self, image: Image.Image, metadata: PreprocessMetadata) -> Image.Image:
         """
         Apply one preprocessing stage and update metadata in place.
+
+        Args:
+            image (Image.Image): Input image for this stage.
+            metadata (PreprocessMetadata): Mutable run metadata.
+
+        Returns:
+            Image.Image: Processed image after this stage.
         """
-        pass
+        ...
 
 
 class ImagePreprocessor:
-    def __init__(self, stages: list[PreprocessingStage]):
+    """Run an ordered list of preprocessing stages over one or more pages."""
+
+    def __init__(self, stages: list[PreprocessingStage]) -> None:
         self.stages = stages
 
     def run_page(self, image: Image.Image) -> tuple[Image.Image, PreprocessMetadata]:
         """
-        Run all configured stages on one page and return image plus metadata.
-        
+        Run configured stages on one page and return image plus metadata.
+
         Args:
-            image (Image.Image): Image in PIL format. 
+            image (Image.Image): Input page image.
 
         Returns:
-            tuple[Image.Image, PreprocessMetadata]: Preprocessed Image with metadata.
+            tuple[Image.Image, PreprocessMetadata]: Processed page and stage metadata.
         """
         metadata = PreprocessMetadata()
-
         for stage in self.stages:
             image = stage.apply(image, metadata)
 
         return image, metadata
 
     def run_pages(
-        self, pages: list[Image.Image]
+        self,
+        pages: list[Image.Image],
     ) -> tuple[list[Image.Image], list[PreprocessMetadata]]:
         """
-        Run all configured stages on multiple pages and return images plus metadata.
-        
+        Run configured stages on multiple pages.
+
         Args:
-            pages (list[Image.Image]): List of Images in PIL format. 
+            pages (list[Image.Image]): Input page images.
 
         Returns:
-            tuple[list[Image.Image], list[PreprocessMetadata]]: Lists of preprocessed Images with metadata.
+            tuple[list[Image.Image], list[PreprocessMetadata]]: Processed pages and
+            per-page metadata in the same order.
         """
-
-        processed_pages = []
-        metadata_list = []
+        processed_pages: list[Image.Image] = []
+        metadata_list: list[PreprocessMetadata] = []
 
         for page in pages:
             processed, metadata = self.run_page(page)
@@ -69,21 +87,21 @@ class ImagePreprocessor:
         return processed_pages, metadata_list
 
 
-# Stages
 class GrayscaleStage(PreprocessingStage):
+    """Convert image into grayscale."""
+
     name = "grayscale"
 
     def apply(self, image: Image.Image, metadata: PreprocessMetadata) -> Image.Image:
         """
-        Convert an image to grayscale and record the applied stage name.
+        Convert an image to grayscale and record the applied stage.
 
         Args:
-            image (Image.Image): PIL Image. 
-            metadata (PreprocessMetadata): Image metadata for preprocessing steps taken.
-        
-        Returns:
-            Image.Image: Grayscaled image. 
+            image (Image.Image): Input image.
+            metadata (PreprocessMetadata): Mutable preprocessing metadata.
 
+        Returns:
+            Image.Image: Grayscale image.
         """
         array = pil_to_np(image)
         array = self.image_to_grayscale(array)
@@ -93,21 +111,22 @@ class GrayscaleStage(PreprocessingStage):
     @staticmethod
     def image_to_grayscale(array: np.ndarray) -> np.ndarray:
         """
-        Converts a PIL image into grayscale.
+        Convert an RGB-like numpy image into single-channel grayscale.
 
         Args:
-            array (np.ndarray): Image in NumPy array. 
-        
+            array (np.ndarray): Input numpy image.
+
         Returns:
-            np.ndarray: NumPy image in grayscale. 
+            np.ndarray: Grayscale image array.
         """
         if array.ndim == 2:
             return array
         return cv2.cvtColor(array, cv2.COLOR_RGB2GRAY)
 
 
-
 class ContrastStage(PreprocessingStage):
+    """Improve local contrast using CLAHE."""
+
     name = "contrast"
 
     def apply(self, image: Image.Image, metadata: PreprocessMetadata) -> Image.Image:
@@ -115,11 +134,11 @@ class ContrastStage(PreprocessingStage):
         Enhance local contrast on a grayscale version of the input image.
 
         Args:
-            image (Image.Image): PIL Image. 
-            metadata (PreprocessMetadata): Image metadata for preprocessing steps taken.
-        
+            image (Image.Image): Input image.
+            metadata (PreprocessMetadata): Mutable preprocessing metadata.
+
         Returns:
-            Image.Image: Image with enhanced contrast.
+            Image.Image: Contrast-enhanced image.
         """
         array = pil_to_np(image)
         array = ensure_grayscale(array)
@@ -130,31 +149,33 @@ class ContrastStage(PreprocessingStage):
     @staticmethod
     def enhance_contrast(array: np.ndarray) -> np.ndarray:
         """
-        Improves local contrast using CLAHE.
-        
+        Improve local contrast using CLAHE.
+
         Args:
-            array: Image in NumPy array.
-            
+            array (np.ndarray): Grayscale image array.
+
         Returns:
-            np.ndarray: Image with enhanced contrast in NumPy array.
+            np.ndarray: Contrast-enhanced image array.
         """
         clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
         return clahe.apply(array)
 
 
 class DenoiseStage(PreprocessingStage):
+    """Apply mild denoising to reduce high-frequency speckle noise."""
+
     name = "denoise"
 
     def apply(self, image: Image.Image, metadata: PreprocessMetadata) -> Image.Image:
         """
         Apply mild denoising and record the stage if executed.
-        
+
         Args:
-            image (Image.Image): PIL Image. 
-            metadata (PreprocessMetadata): Image metadata for preprocessing steps taken.
-        
+            image (Image.Image): Input image.
+            metadata (PreprocessMetadata): Mutable preprocessing metadata.
+
         Returns:
-            Image.Image: Denoised image. 
+            Image.Image: Denoised image.
         """
         array = pil_to_np(image)
         array = ensure_grayscale(array)
@@ -166,32 +187,34 @@ class DenoiseStage(PreprocessingStage):
     def light_denoise(array: np.ndarray) -> np.ndarray:
         """
         Reduce high-frequency noise with a small Gaussian blur kernel.
-        
-        Args: 
-            array (np.ndarray): Image in NumPy array. 
-        
+
+        Args:
+            array (np.ndarray): Grayscale image array.
+
         Returns:
-            np.ndarray: Denoised image in NumPy array.
+            np.ndarray: Denoised image array.
         """
         return cv2.GaussianBlur(array, (3, 3), 0)
 
 
 class DeskewStage(PreprocessingStage):
+    """Estimate skew angle and rotate when skew exceeds configured threshold."""
+
     name = "deskew"
 
-    def __init__(self, threshold: float = 2.0):
+    def __init__(self, threshold: float = 2.0) -> None:
         self.threshold = threshold
 
     def apply(self, image: Image.Image, metadata: PreprocessMetadata) -> Image.Image:
         """
         Estimate page skew and rotate only when it exceeds the threshold.
-        
+
         Args:
-            image (Image.Image): PIL Image. 
-            metadata (PreprocessMetadata): Image metadata for preprocessing steps taken.
-        
+            image (Image.Image): Input image.
+            metadata (PreprocessMetadata): Mutable preprocessing metadata.
+
         Returns:
-            Image.Image: Deskewed image. 
+            Image.Image: Deskewed image when threshold condition is met.
         """
         array = pil_to_np(image)
         array = ensure_grayscale(array)
@@ -208,14 +231,19 @@ class DeskewStage(PreprocessingStage):
     def compute_skew_angle(array: np.ndarray) -> float:
         """
         Estimate document skew angle in degrees from foreground text pixels.
-        
+
         Args:
-            array (np.ndarray): Image in NumPy array.
-        
+            array (np.ndarray): Grayscale image array.
+
         Returns:
-            float: Computed angle. 
+            float: Computed skew angle.
         """
-        _, thresh = cv2.threshold(array, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+        _, thresh = cv2.threshold(
+            array,
+            0,
+            255,
+            cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU,
+        )
 
         coords = np.column_stack(np.where(thresh > 0))
         if len(coords) == 0:
@@ -238,39 +266,40 @@ class DeskewStage(PreprocessingStage):
     def deskew_image(array: np.ndarray, angle: float) -> np.ndarray:
         """
         Rotate an image by the provided angle while preserving size.
-        
+
         Args:
-            array (np.ndarray): Image in NumPy array.
-            angle (float): Angle of skew.
+            array (np.ndarray): Image array.
+            angle (float): Estimated skew angle.
 
         Returns:
-            np.ndarray: Deskewed image in NumPy array. 
+            np.ndarray: Deskewed image array.
         """
-        h, w = array.shape[:2]
-        center = (w // 2, h // 2)
+        height, width = array.shape[:2]
+        center = (width // 2, height // 2)
 
         matrix = cv2.getRotationMatrix2D(center, angle, 1.0)
-        rotated = cv2.warpAffine(
+        return cv2.warpAffine(
             array,
             matrix,
-            (w, h),
+            (width, height),
             flags=cv2.INTER_CUBIC,
             borderMode=cv2.BORDER_REPLICATE,
         )
-        return rotated
 
 
 class BinarizeStage(PreprocessingStage):
+    """Binarize image with adaptive Gaussian thresholding."""
+
     name = "binarize"
 
     def apply(self, image: Image.Image, metadata: PreprocessMetadata) -> Image.Image:
         """
         Binarize an image and record this stage in metadata.
-        
+
         Args:
-            image (Image.Image): PIL Image. 
-            metadata (PreprocessMetadata): Image metadata for preprocessing steps taken.
-        
+            image (Image.Image): Input image.
+            metadata (PreprocessMetadata): Mutable preprocessing metadata.
+
         Returns:
             Image.Image: Binarized image.
         """
@@ -284,12 +313,12 @@ class BinarizeStage(PreprocessingStage):
     def binarize_adaptive(array: np.ndarray) -> np.ndarray:
         """
         Apply adaptive Gaussian thresholding to produce a binary image.
-        
+
         Args:
-            array (np.ndarray): Image in NumPy array.
-        
+            array (np.ndarray): Grayscale image array.
+
         Returns:
-            np.ndarray: Binarized image in NumPy array. 
+            np.ndarray: Binarized image array.
         """
         return cv2.adaptiveThreshold(
             array,
