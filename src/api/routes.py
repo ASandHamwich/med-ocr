@@ -1,5 +1,7 @@
 """API route handlers for OCR document processing."""
 
+from uuid import uuid4
+
 from fastapi import APIRouter, Depends, UploadFile
 from fastapi.responses import JSONResponse
 
@@ -28,18 +30,29 @@ async def ocr_endpoint(
     Returns:
         JSONResponse: Structured success payload with document type, elapsed time, and final JSON.
     """
+    trace_id = uuid4().hex[:8]
     try:
         file_bytes = await file.read()
         selected_pipeline = pipeline or dispatcher.default_pipeline
+        logger.info(
+            "Document request started | trace_id=%s | pipeline=%s | filename=%s | content_type=%s | bytes=%s",
+            trace_id,
+            selected_pipeline,
+            file.filename,
+            file.content_type,
+            len(file_bytes),
+        )
         document_type, final_json, total_time = dispatcher.run_uploaded_document(
             selected_pipeline,
             file_bytes=file_bytes,
             filename=file.filename,
             content_type=file.content_type,
+            trace_id=trace_id,
         )
 
         logger.info(
-            "Document request completed | pipeline=%s | filename=%s | document_type=%s | total_time=%.2fs | finalJson=%s",
+            "Document request completed | trace_id=%s | pipeline=%s | filename=%s | document_type=%s | total_time=%.2fs | finalJson=%s",
+            trace_id,
             selected_pipeline,
             file.filename,
             document_type,
@@ -60,7 +73,7 @@ async def ocr_endpoint(
         )
 
     except Exception as exc:
-        logger.exception("OCR request failed")
+        logger.exception("Document request failed | trace_id=%s", trace_id)
         return JSONResponse(
             status_code=400,
             content={"message": f"Error: {str(exc)}"},

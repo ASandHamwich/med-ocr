@@ -20,6 +20,8 @@ class DocumentPipeline(Protocol):
         file_bytes: bytes,
         filename: str | None,
         content_type: str | None,
+        *,
+        trace_id: str | None = None,
     ) -> tuple[str, dict[str, Any], float]:
         """Run a pipeline on uploaded document bytes."""
         ...

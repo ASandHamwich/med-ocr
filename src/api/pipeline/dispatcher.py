@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from src.api.pipeline.base import DocumentPipeline
 from src.utils.logger import get_logger
@@ -55,7 +55,8 @@ class PipelineDispatcher:
         file_bytes: bytes,
         filename: str | None,
         content_type: str | None,
-    ) -> tuple[str, dict, float]:
+        trace_id: str | None = None,
+    ) -> tuple[str, dict[str, Any], float]:
         """
         Run a document through the selected pipeline.
 
@@ -64,14 +65,20 @@ class PipelineDispatcher:
             file_bytes (bytes): Uploaded file bytes.
             filename (str | None): Uploaded filename.
             content_type (str | None): Uploaded MIME type.
+            trace_id (str | None): Optional trace id to correlate request logs.
 
         Returns:
             tuple[str, dict, float]: Document type, normalized payload, and elapsed time.
         """
-        logger.info("Dispatching request to pipeline: %s", pipeline_name)
+        logger.info(
+            "Dispatching request | trace_id=%s | pipeline=%s",
+            trace_id,
+            pipeline_name,
+        )
         pipeline = self.get_pipeline(pipeline_name)
         return pipeline.run_uploaded_document(
             file_bytes=file_bytes,
             filename=filename,
             content_type=content_type,
+            trace_id=trace_id,
         )

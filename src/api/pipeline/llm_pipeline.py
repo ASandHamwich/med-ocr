@@ -1,6 +1,7 @@
 """LLM-first document processing pipeline."""
 
 import time
+from uuid import uuid4
 from typing import Any
 
 from PIL import Image
@@ -51,8 +52,12 @@ class LLMPipeline:
         self.max_pages = int(self.llm_config.get("max_pages", 5))
         self.enabled = bool(self.llm_config.get("enabled", True))
         self.client_name = str(self.llm_config.get("client", "litellm")).strip().lower()
+        self.prompt_config_path = self.llm_config.get(
+            "prompt_config_path",
+            "config/llm_prompts.yaml",
+        )
         self.prompt_config = load_prompt_config(
-            self.llm_config.get("prompt_config_path", "config/llm_prompts.yaml")
+            self.prompt_config_path
         )
 
         self._client = llm_client
@@ -63,6 +68,14 @@ class LLMPipeline:
             raise ValueError("document_loading_config.pdf_format must be non-empty")
         if self.max_pages <= 0:
             raise ValueError("llm.max_pages must be > 0")
+
+        logger.info(
+            "LLM pipeline configured | enabled=%s | client=%s | max_pages=%s | prompt_config=%s",
+            self.enabled,
+            self.client_name,
+            self.max_pages,
+            self.prompt_config_path,
+        )
 
     @property
     def client(self) -> BaseLLMClient:
@@ -84,15 +97,38 @@ class LLMPipeline:
         if self.client_name != "litellm":
             raise ValueError(f"Unsupported llm.client '{self.client_name}'.")
 
+        logger.info(
+            "LLM pipeline initialising client | provider=%s",
+            self.client_name,
+        )
         self._client = LiteLLMClient.from_config(self.llm_config)
         return self._client
 
-    def run(self, pages: list[Image.Image]) -> tuple[DocumentType, dict[str, Any], float]:
+    @staticmethod
+    def _summarize_pages(pages: list[Image.Image]) -> list[tuple[int, int]]:
+        """
+        Produce compact page-size metadata for debug logging.
+
+        Args:
+            pages (list[Image.Image]): Ordered page images.
+
+        Returns:
+            list[tuple[int, int]]: Sequence of `(width, height)` tuples.
+        """
+        return [page.size for page in pages]
+
+    def run(
+        self,
+        pages: list[Image.Image],
+        *,
+        trace_id: str | None = None,
+    ) -> tuple[DocumentType, dict[str, Any], float]:
         """
         Run LLM classification + extraction + normalization for a loaded document.
 
         Args:
             pages (list[Image.Image]): Ordered document pages as PIL images.
+            trace_id (str | None): Optional trace id to correlate logs across stages.
 
         Returns:
             tuple[DocumentType, dict[str, Any], float]: Classified type, normalized payload, and runtime seconds.
@@ -100,56 +136,117 @@ class LLMPipeline:
         if not pages:
             raise ValueError("No pages were loaded from the uploaded document.")
 
-        start_time = time.time()
+        run_id = trace_id or uuid4().hex[:8]
+        start_time = time.perf_counter()
         selected_pages = pages[: self.max_pages]
+
         logger.info(
-            "LLM pipeline started | pages=%s | using_pages=%s",
+            "LLM pipeline [%s] started | pages=%s | using_pages=%s",
+            run_id,
             len(pages),
             len(selected_pages),
         )
-
-        classification_payload = self.client.complete_json(
-            system_prompt=get_system_prompt(self.prompt_config),
-            user_prompt=build_classification_prompt(self.prompt_config),
-            page_images=selected_pages,
+        logger.debug(
+            "LLM pipeline [%s] page_sizes=%s",
+            run_id,
+            self._summarize_pages(selected_pages),
         )
-        classification = validate_llm_classification(classification_payload)
-        logger.info("LLM classification completed | document_type=%s", classification.document_type)
 
-        if classification.document_type == "unsupported":
-            total_time = time.time() - start_time
-            logger.info("LLM pipeline completed | document_type=unsupported")
-            return "unsupported", {}, total_time
+        try:
+            logger.info("LLM pipeline [%s] stage=classification_request", run_id)
+            classification_start = time.perf_counter()
+            classification_payload = self.client.complete_json(
+                system_prompt=get_system_prompt(self.prompt_config),
+                user_prompt=build_classification_prompt(self.prompt_config),
+                page_images=selected_pages,
+            )
+            classification_elapsed = time.perf_counter() - classification_start
+            logger.info(
+                "LLM pipeline [%s] stage=classification_response | elapsed=%.2fs",
+                run_id,
+                classification_elapsed,
+            )
+            logger.debug(
+                "LLM pipeline [%s] classification_payload_keys=%s",
+                run_id,
+                sorted(classification_payload.keys()),
+            )
 
-        logger.info("LLM extraction started | document_type=%s", classification.document_type)
-        extraction_payload = self.client.complete_json(
-            system_prompt=get_system_prompt(self.prompt_config),
-            user_prompt=build_extraction_prompt(
+            logger.info("LLM pipeline [%s] stage=classification_validation", run_id)
+            classification = validate_llm_classification(classification_payload)
+            logger.info(
+                "LLM pipeline [%s] stage=classification_completed | document_type=%s",
+                run_id,
                 classification.document_type,
-                self.prompt_config,
-            ),
-            page_images=selected_pages,
-        )
+            )
 
-        extracted = validate_llm_extraction(
-            classification.document_type,
-            extraction_payload,
-        )
-        final_json = normalize_llm_output(extracted.document_type, extracted.fields)
-        total_time = time.time() - start_time
+            if classification.document_type == "unsupported":
+                total_time = time.perf_counter() - start_time
+                logger.info(
+                    "LLM pipeline [%s] completed | document_type=unsupported | total_time=%.2fs",
+                    run_id,
+                    total_time,
+                )
+                return "unsupported", {}, total_time
 
-        logger.info(
-            "LLM pipeline completed | document_type=%s | total_time=%.2fs",
-            extracted.document_type,
-            total_time,
-        )
-        return extracted.document_type, final_json, total_time
+            logger.info(
+                "LLM pipeline [%s] stage=extraction_request | document_type=%s",
+                run_id,
+                classification.document_type,
+            )
+            extraction_start = time.perf_counter()
+            extraction_payload = self.client.complete_json(
+                system_prompt=get_system_prompt(self.prompt_config),
+                user_prompt=build_extraction_prompt(
+                    classification.document_type,
+                    self.prompt_config,
+                ),
+                page_images=selected_pages,
+            )
+            extraction_elapsed = time.perf_counter() - extraction_start
+            logger.info(
+                "LLM pipeline [%s] stage=extraction_response | elapsed=%.2fs",
+                run_id,
+                extraction_elapsed,
+            )
+            logger.debug(
+                "LLM pipeline [%s] extraction_payload_keys=%s",
+                run_id,
+                sorted(extraction_payload.keys()),
+            )
+
+            logger.info("LLM pipeline [%s] stage=extraction_validation", run_id)
+            extracted = validate_llm_extraction(
+                classification.document_type,
+                extraction_payload,
+            )
+            logger.info("LLM pipeline [%s] stage=normalization", run_id)
+            final_json = normalize_llm_output(extracted.document_type, extracted.fields)
+            total_time = time.perf_counter() - start_time
+
+            logger.info(
+                "LLM pipeline [%s] completed | document_type=%s | total_time=%.2fs",
+                run_id,
+                extracted.document_type,
+                total_time,
+            )
+            logger.debug(
+                "LLM pipeline [%s] normalized_output_keys=%s",
+                run_id,
+                sorted(final_json.keys()),
+            )
+            return extracted.document_type, final_json, total_time
+        except Exception:
+            logger.exception("LLM pipeline [%s] failed", run_id)
+            raise
 
     def run_uploaded_document(
         self,
         file_bytes: bytes,
         filename: str | None,
         content_type: str | None,
+        *,
+        trace_id: str | None = None,
     ) -> tuple[DocumentType, dict[str, Any], float]:
         """
         Load uploaded file and process it through LLM pipeline.
@@ -158,10 +255,19 @@ class LLMPipeline:
             file_bytes (bytes): Uploaded file bytes.
             filename (str | None): Uploaded filename.
             content_type (str | None): MIME type from request.
+            trace_id (str | None): Optional trace id to correlate logs across API and pipeline.
 
         Returns:
             tuple[DocumentType, dict[str, Any], float]: Classified type, normalized payload, and runtime seconds.
         """
+        run_id = trace_id or uuid4().hex[:8]
+        logger.info(
+            "LLM pipeline [%s] stage=document_ingestion_started | filename=%s | content_type=%s | bytes=%s",
+            run_id,
+            filename,
+            content_type,
+            len(file_bytes),
+        )
         pages = load_document(
             file_bytes=file_bytes,
             filename=filename or "uploaded_document",
@@ -169,5 +275,11 @@ class LLMPipeline:
             dpi=self.pdf_dpi,
             format=self.pdf_format,
         )
-        logger.info("LLM page rendering complete | rendered_pages=%s", len(pages))
-        return self.run(pages)
+        logger.info(
+            "LLM pipeline [%s] stage=document_rendering_completed | rendered_pages=%s | dpi=%s | format=%s",
+            run_id,
+            len(pages),
+            self.pdf_dpi,
+            self.pdf_format,
+        )
+        return self.run(pages, trace_id=run_id)

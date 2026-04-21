@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from io import BytesIO
 import os
+import time
 from typing import Any, Callable
 
 from PIL import Image
@@ -54,6 +55,14 @@ class LiteLLMClient(BaseLLMClient):
         self.extra_completion_kwargs = extra_completion_kwargs or {}
         self._completion_func: Callable[..., Any] | None = None
 
+        logger.info(
+            "LiteLLM client configured | model=%s | temperature=%s | max_tokens=%s | timeout_seconds=%s",
+            self.model,
+            self.temperature,
+            self.max_tokens,
+            self.timeout_seconds,
+        )
+
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> "LiteLLMClient":
         """
@@ -99,6 +108,7 @@ class LiteLLMClient(BaseLLMClient):
             raise ValueError("LLM call requires at least one page image.")
 
         completion = self._get_completion_func()
+        call_start = time.perf_counter()
         messages = [
             {"role": "system", "content": system_prompt},
             {
@@ -125,14 +135,32 @@ class LiteLLMClient(BaseLLMClient):
             if api_base:
                 call_kwargs["api_base"] = api_base
 
-        logger.debug(
-            "Calling LiteLLM | model=%s | pages=%s",
+        logger.info(
+            "LiteLLM request started | model=%s | pages=%s | system_prompt_chars=%s | user_prompt_chars=%s",
             self.model,
             len(page_images),
+            len(system_prompt),
+            len(user_prompt),
         )
-        response = completion(**call_kwargs)
-        raw_content = self._extract_content_text(response)
-        return parse_json_object(raw_content)
+        try:
+            response = completion(**call_kwargs)
+            raw_content = self._extract_content_text(response)
+            parsed = parse_json_object(raw_content)
+        except Exception:
+            logger.exception("LiteLLM request failed | model=%s", self.model)
+            raise
+
+        elapsed = time.perf_counter() - call_start
+        logger.info(
+            "LiteLLM request completed | model=%s | elapsed=%.2fs",
+            self.model,
+            elapsed,
+        )
+        logger.debug(
+            "LiteLLM parsed payload keys=%s",
+            sorted(parsed.keys()),
+        )
+        return parsed
 
     def _get_completion_func(self) -> Callable[..., Any]:
         """Load `litellm.completion` lazily so OCR-only path can run without LiteLLM import."""
@@ -143,6 +171,7 @@ class LiteLLMClient(BaseLLMClient):
                 raise ImportError(
                     "LiteLLM is not installed. Add `litellm` to project dependencies."
                 ) from exc
+            logger.debug("LiteLLM completion function loaded.")
             self._completion_func = litellm_completion
         return self._completion_func
 
