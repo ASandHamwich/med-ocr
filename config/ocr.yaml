@@ -1,5 +1,5 @@
 ocr:
-  engine: paddle
+  engine: tesseract
 
   paddle:
     # PaddleOCR constructor kwargs.
