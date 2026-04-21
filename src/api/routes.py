@@ -3,8 +3,8 @@
 from fastapi import APIRouter, Depends, UploadFile
 from fastapi.responses import JSONResponse
 
-from src.api.depends import get_ocr_pipeline
-from src.api.pipeline.ocr_pipeline import OCRPipeline
+from src.api.depends import get_pipeline_dispatcher
+from src.api.pipeline.dispatcher import PipelineDispatcher, PipelineName
 from src.utils.logger import get_logger
 
 router = APIRouter()
@@ -14,28 +14,33 @@ logger = get_logger(__name__)
 @router.post("/ocr")
 async def ocr_endpoint(
     file: UploadFile,
-    pipeline: OCRPipeline = Depends(get_ocr_pipeline),
+    pipeline: PipelineName | None = None,
+    dispatcher: PipelineDispatcher = Depends(get_pipeline_dispatcher),
 ):
     """
-    Process an uploaded document through the OCR pipeline.
+    Process an uploaded document through either OCR or LLM pipeline.
 
     Args:
         file (UploadFile): Uploaded document file (PDF or image).
-        pipeline (OCRPipeline): Startup-initialized OCR pipeline dependency.
+        pipeline (PipelineName | None): Optional pipeline selector (`ocr` or `llm`).
+        dispatcher (PipelineDispatcher): Startup-initialized pipeline dispatcher.
 
     Returns:
         JSONResponse: Structured success payload with document type, elapsed time, and final JSON.
     """
     try:
         file_bytes = await file.read()
-        document_type, final_json, total_time = pipeline.run_uploaded_document(
+        selected_pipeline = pipeline or dispatcher.default_pipeline
+        document_type, final_json, total_time = dispatcher.run_uploaded_document(
+            selected_pipeline,
             file_bytes=file_bytes,
             filename=file.filename,
             content_type=file.content_type,
         )
 
         logger.info(
-            "OCR request completed | filename=%s | document_type=%s | total_time=%.2fs | finalJson=%s",
+            "Document request completed | pipeline=%s | filename=%s | document_type=%s | total_time=%.2fs | finalJson=%s",
+            selected_pipeline,
             file.filename,
             document_type,
             total_time,
@@ -46,6 +51,7 @@ async def ocr_endpoint(
             {
                 "message": "Processing completed.",
                 "result": {
+                    "pipeline": selected_pipeline,
                     "document_type": document_type,
                     "total_time": round(total_time, 2),
                     "finalJson": final_json,

@@ -1,11 +1,14 @@
 """FastAPI application entrypoint and startup resource initialization."""
 
 from contextlib import asynccontextmanager
+from typing import cast
 
 from fastapi import FastAPI
 
-from src.api.routes import router
+from src.api.pipeline.dispatcher import PipelineDispatcher, PipelineName
+from src.api.pipeline.llm_pipeline import LLMPipeline
 from src.api.pipeline.ocr_pipeline import OCRPipeline
+from src.api.routes import router
 from src.classification.document_classifier import DocumentClassifier
 from src.ocr.engine.build import build_ocr_engine
 from src.utils.config import load_yaml_config
@@ -39,8 +42,28 @@ async def lifespan(app: FastAPI):
         preprocessing_config=app.state.preprocessing_config,
         document_loading_config=ocr_config.get("ocr", {}).get("document_loading", {}),
     )
+    app.state.llm_pipeline = LLMPipeline(
+        llm_config=ocr_config.get("llm", {}),
+        document_loading_config=ocr_config.get("ocr", {}).get("document_loading", {}),
+    )
 
-    logger.info("Resources initialised; service ready. Begin by sending documents to /ocr.")
+    default_pipeline = (
+        str(ocr_config.get("api", {}).get("default_pipeline", "ocr")).strip().lower()
+    )
+    if default_pipeline not in {"ocr", "llm"}:
+        raise ValueError("config api.default_pipeline must be either 'ocr' or 'llm'")
+
+    app.state.pipeline_dispatcher = PipelineDispatcher(
+        ocr_pipeline=app.state.ocr_pipeline,
+        llm_pipeline=app.state.llm_pipeline,
+        default_pipeline=cast(PipelineName, default_pipeline),
+    )
+    app.state.default_pipeline = default_pipeline
+
+    logger.info(
+        "Resources initialised; service ready. Begin by sending documents to /ocr (default pipeline=%s).",
+        app.state.default_pipeline,
+    )
     yield
     logger.info("Server closing...")
 
