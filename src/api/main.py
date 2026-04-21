@@ -10,6 +10,7 @@ from src.api.pipeline.llm_pipeline import LLMPipeline
 from src.api.pipeline.ocr_pipeline import OCRPipeline
 from src.api.routes import router
 from src.classification.document_classifier import DocumentClassifier
+from src.evaluation.db import get_connection
 from src.ocr.engine.build import build_ocr_engine
 from src.utils.config import load_yaml_config
 from src.utils.logger import setup_logging
@@ -67,6 +68,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         default_pipeline=cast(PipelineName, default_pipeline),
     )
     app.state.default_pipeline = default_pipeline
+
+    # Initialise evaluation persistence (enabled by default).
+    evaluation_config = ocr_config.get("evaluation", {})
+    app.state.evaluation_enabled = bool(evaluation_config.get("enabled", True))
+    app.state.evaluation_db_path = str(
+        evaluation_config.get("db_path", "data/evaluation.sqlite3")
+    )
+    if app.state.evaluation_enabled:
+        evaluation_connection = get_connection(
+            app.state.evaluation_db_path,
+            initialize=True,
+        )
+        evaluation_connection.close()
+        logger.info(
+            "Evaluation tracking enabled | db_path=%s",
+            app.state.evaluation_db_path,
+        )
+    else:
+        logger.info("Evaluation tracking disabled in configuration.")
 
     logger.info(
         "Resources initialised; service ready. Begin by sending documents to /ocr (default pipeline=%s).",

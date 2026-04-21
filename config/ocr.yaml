@@ -41,3 +41,8 @@ llm:
   api_key_env: OPENAI_API_KEY
   # api_base_env: OPENAI_BASE_URL
   extra_completion_kwargs: {}
+
+evaluation:
+  # When true, each API request is persisted into SQLite for later analysis.
+  enabled: true
+  db_path: data/evaluation.sqlite3
