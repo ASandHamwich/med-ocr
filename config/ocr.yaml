@@ -3,7 +3,7 @@ api:
   default_pipeline: llm
 
 ocr:
-  engine: tesseract
+  engine: paddle
 
   document_loading:
     # PDF rasterization settings used by pdf2image.convert_from_bytes(...)

@@ -1,180 +1,197 @@
 # med-ocr
 
-`med-ocr` is a FastAPI service for medical/admin document processing with two parallel processing paths:
+`med-ocr` extracts structured fields from medical and administrative documents. It supports two parallel processing paths in the same API: a traditional OCR + rules pipeline (`ocr`) and an LLM-first pipeline (`llm`).
 
-1. `ocr` pipeline (classical): preprocessing -> OCR engine -> rule-based classification -> extractor heuristics -> normalization
-2. `llm` pipeline (LLM-first): page rendering -> LLM classification -> LLM extraction -> validation -> normalization
-
-The service currently targets:
+The service currently targets these document classes:
 - `receipt`
 - `medical_certificate`
 - `referral_letter`
 - `unsupported`
 
-## Features
+## API Implementation Summary
 
-- Single upload endpoint: `POST /ocr`
-- Pipeline selection per request: `?pipeline=ocr|llm`
-- OCR engine selection via config (`paddle` or `tesseract`)
-- Engine-specific preprocessing profiles with `true | false | check`
-- OCR span + line reconstruction for extractor-friendly anchors
-- Rule-based extractors for supported document types
-- LLM extraction with centralized prompt config
-- Structured output normalization for stable API payloads
-- Optional request-level evaluation persistence to SQLite
-- Batch runner script with per-file ground truth support
+The API is implemented with FastAPI in [`src/api/main.py`](./src/api/main.py), with startup-time dependency wiring via app lifespan state. Requests hit `POST /ocr` in [`src/api/routes.py`](./src/api/routes.py), then route through [`PipelineDispatcher`](./src/api/pipeline/dispatcher.py) to either OCR or LLM processing.
 
-## Architecture Summary
+## What This Repository Does 
 
-- API layer (`src/api`): request parsing, dependency wiring, dispatch to selected pipeline, response shaping, evaluation persistence.
-- Pipeline layer (`src/api/pipeline`): shared contract plus concrete OCR/LLM orchestration classes.
-- OCR layer (`src/ocr`): engine adapters, shared result dataclasses, line reconstruction.
-- Classification + extraction (`src/classification`, `src/extraction`): rule-based document typing and document-specific field extraction.
-- LLM layer (`src/llm`): provider abstraction, LiteLLM client, prompt builders, schema validation.
-- Normalization (`src/normalisation`): maps raw fields to final response schema.
-- Evaluation (`src/evaluation`): SQLite schema/repository/evaluator/metrics.
-- Utilities (`src/utils`): YAML loading, logging, image conversion, document loading.
+- Accepts uploaded PDFs/images over `multipart/form-data`.
+- Loads documents into page images (`PIL.Image`) as a shared ingestion boundary.
+- Runs either:
+  - OCR pipeline: preprocessing -> OCR engine -> rule-based classification -> rule-based extraction -> normalization.
+  - LLM pipeline: LLM classification -> LLM extraction -> validation -> normalization.
+- Returns a stable JSON output envelope with per-stage timings.
+- Optionally logs every request to SQLite for evaluation and metric tracking.
 
-## Repository Tree
+## Key Components (Actual Modules)
+
+- Document ingestion layer: [`src/utils/document_loading.py`](./src/utils/document_loading.py) (`load_document`) converts uploads to page images and is used by both pipelines.
+- Pipeline selector (OCR vs LLM): [`src/api/pipeline/dispatcher.py`](./src/api/pipeline/dispatcher.py) (`PipelineDispatcher`) is called by [`src/api/routes.py`](./src/api/routes.py) and initialized in [`src/api/main.py`](./src/api/main.py).
+- OCR engines (PaddleOCR, Tesseract): [`src/ocr/engine/`](./src/ocr/engine) contains `paddleocr.py`, `tesseract.py`, shared interface `base.py`, and factory `build.py`.
+- LLM processing layer: orchestration is in [`src/api/pipeline/llm_pipeline.py`](./src/api/pipeline/llm_pipeline.py), with client/prompt/schema/validation modules in [`src/llm/`](./src/llm).
+- Rule-based extractors: registry is in [`src/extraction/registry.py`](./src/extraction/registry.py), implementations are in [`src/extraction/extractors/`](./src/extraction/extractors), and shared helpers are in [`src/extraction/helpers/`](./src/extraction/helpers).
+- Evaluation module (SQLite-backed): [`src/evaluation/`](./src/evaluation) with schema in [`src/evaluation/schema.sql`](./src/evaluation/schema.sql).
+
+## Repository Layout
 
 ```text
 med-ocr/
-├── config/                     # YAML runtime configuration
-├── data/                       # sample documents, ground truth, evaluation DB
-├── logs/                       # runtime logs + batch output files
-├── notebooks/                  # exploratory notebooks (optional)
-├── scripts/                    # run and batch utilities
+├── config/                     # Runtime YAML configs (OCR, prompts, logging, thresholds)
+├── data/                       # Sample docs, ground-truth JSONs, evaluation DB
+├── logs/                       # Runtime logs and batch output text files
+├── notebooks/                  # EDA / experiment notebooks
+├── scripts/                    # Server runner + batch request scripts
 ├── src/
-│   ├── api/                    # FastAPI app + route + pipeline dispatcher
-│   ├── classification/         # rule-based document classifier
-│   ├── evaluation/             # SQLite-backed evaluation subsystem
-│   ├── extraction/             # document extractors + helper modules
-│   ├── llm/                    # LLM client, prompts, schemas, validation
-│   ├── normalisation/          # final output normalization
-│   ├── ocr/                    # OCR result schemas + engine adapters
-│   ├── preprocessing/          # preprocessing stages + profile builder
-│   └── utils/                  # shared helpers
-└── tests/                      # pytest suite
+│   ├── api/                    # FastAPI app, routes, dependencies, pipeline dispatch
+│   ├── classification/         # Rule-based document classifier
+│   ├── evaluation/             # SQLite evaluation storage + metrics
+│   ├── extraction/             # Document-type extractors + helper logic
+│   ├── llm/                    # LLM client abstraction, prompts, schemas, validation
+│   ├── normalisation/          # Final response normalization
+│   ├── ocr/                    # OCR results, line reconstruction, engines
+│   ├── preprocessing/          # Shared preprocessing stages + engine profiles
+│   └── utils/                  # Shared utilities (logging/config/document loading)
+├── tests/                      # Pytest suite
+└── README.md
 ```
 
-## Setup and Run (Detailed Walkthrough)
-
-If you are setting up this repository for the first time, use this sequence. The flow is designed so you can validate each layer incrementally before debugging pipeline logic.
+## Setup and Run 
 
 ### 1) Prerequisites
 
-You need Python `3.13+` (see `.python-version`). The project is dependency-managed with `uv`, and a committed `uv.lock` is present, so `uv` is the recommended path for deterministic installs.
+Python:
+- `Python >= 3.13` (see [`pyproject.toml`](./pyproject.toml)).
 
-For OCR-specific runtime support, install system dependencies:
-- Tesseract binary (required when `ocr.engine=tesseract`)
-- Poppler tools (required by `pdf2image` to rasterize PDFs)
+Package manager:
+- `uv` is the recommended tool because the repo already includes `uv.lock`.
 
-### 2) Create environment and install dependencies
+System dependencies:
+- Poppler (`pdf2image` backend for PDF rasterization).
+- Tesseract binary (only required when OCR engine is set to `tesseract`).
 
-Recommended (`uv`):
+macOS (Homebrew):
+```bash
+brew install poppler tesseract
+```
 
+Ubuntu/Debian:
+```bash
+sudo apt-get update
+sudo apt-get install -y poppler-utils tesseract-ocr
+```
+
+### 2) Install Python dependencies
+
+From repo root:
 ```bash
 uv sync
 source .venv/bin/activate
 ```
 
-At this stage, a good sanity check is:
-
+Quick sanity check:
 ```bash
 uv run pytest -q
 ```
 
-If tests pass, your Python/runtime dependency layer is healthy.
-
 ### 3) Configure environment variables
 
-Create a local `.env` file. At minimum, set:
+Create a local `.env`:
+```bash
+cp .env.example .env
+```
 
+Set at least:
 ```bash
 OPENAI_API_KEY=your_key_here
 ```
 
-This key is read by `src/llm/litellm_client.py` through the environment variable named in `config/ocr.yaml -> llm.api_key_env`.
+Notes:
+- `OPENAI_API_KEY` is required for `?pipeline=llm`.
+- You can still run `?pipeline=ocr` without a valid LLM key.
 
-If you are only testing the OCR pipeline (`?pipeline=ocr`), the key is not required for request execution, but keeping `.env` ready avoids future friction when switching to the LLM path.
+### 4) Confirm key runtime config before first run
 
-### 4) Confirm configuration intent before boot
+Open [`config/ocr.yaml`](./config/ocr.yaml) and verify:
+- `api.default_pipeline` (currently `llm` in this repo).
+- `ocr.engine` (`paddle` or `tesseract`).
+- `ocr.document_loading.pdf_dpi` / `pdf_format`.
+- `evaluation.enabled` and `evaluation.db_path`.
 
-Before starting the server, quickly verify:
-- `config/ocr.yaml -> api.default_pipeline`
-- `config/ocr.yaml -> ocr.engine`
-- `config/ocr.yaml -> evaluation.enabled`
+### 5) Start the server
 
-This prevents confusion where a request appears to run “the wrong pipeline” because the default pipeline in config was changed previously.
-
-### 5) Start the API
-
-Run:
-
+Use:
 ```bash
 scripts/run.sh
 ```
 
-The script launches Uvicorn with reload and watches both:
-- source code (`src/**/*.py`)
-- configuration (`config/**/*.yaml`)
+This launches Uvicorn with reload and watches both:
+- `src/**/*.py`
+- `config/**/*.yaml`
 
-So changes to pipeline logic and config values both trigger reload in local development.
+So code and YAML config updates trigger restart automatically in local dev.
 
-### 6) Send a verification request
+### 6) Send a smoke-test request
 
 OCR path:
-
 ```bash
 curl -X POST "http://127.0.0.1:8000/ocr?pipeline=ocr" \
   -H "accept: application/json" \
-  -F "file=@/absolute/path/document.pdf;type=application/pdf"
+  -F "file=@/absolute/path/to/document.pdf;type=application/pdf"
 ```
 
 LLM path:
-
 ```bash
 curl -X POST "http://127.0.0.1:8000/ocr?pipeline=llm" \
   -H "accept: application/json" \
-  -F "file=@/absolute/path/document.pdf;type=application/pdf"
+  -F "file=@/absolute/path/to/document.pdf;type=application/pdf"
 ```
 
-If `pipeline` is omitted, the route uses `config/ocr.yaml -> api.default_pipeline`.
+Important:
+- This endpoint is `multipart/form-data` because it expects `UploadFile`.
+- `curl -F ...` automatically sets multipart encoding.
 
-### 7) Inspect outputs and logs
+### 7) Validate outputs and logs
 
-For each request, inspect:
-- API response:
-  - `result.document_type`
-  - `result.finalJson`
-  - `result.stage_timings`
-  - `result.evaluation_run_id` (if evaluation enabled)
-- Logs in `logs/app.log` for stage-level traces
-- SQLite rows in `data/evaluation.sqlite3` for persisted evaluation diagnostics
+Inspect:
+- API response `result.document_type`
+- API response `result.finalJson`
+- API response `result.stage_timings`
+- `logs/app.log` for pipeline stage logs and errors
 
-## API Usage
+If evaluation is enabled, also inspect:
+- `data/evaluation.sqlite3`
+
+## API Contract
 
 ### Endpoint
 
 - `POST /ocr`
-- multipart form upload
 
-### Request Inputs
+### Request format
 
-Required:
-- `file` (`UploadFile`)
-  - Supported by current loader:
-    - `application/pdf`
-    - `image/png`
-    - `image/jpeg` / `image/jpg`
+- Content type: `multipart/form-data`
+- Required form field:
+  - `file` (UploadFile)
 
-Optional:
-- query: `pipeline=ocr|llm`
-- form: `ground_truth_document_type`
-- form: `ground_truth_json`
-- form: `evaluation_notes`
+Supported upload types (as currently implemented):
+- `application/pdf`
+- `image/png`
+- `image/jpeg`
+- `image/jpg`
 
-`ground_truth_json` supports two shapes:
+Optional query parameter:
+- `pipeline=ocr|llm`
+
+If `pipeline` is omitted, server uses `config/ocr.yaml -> api.default_pipeline`.
+If `pipeline` is present but invalid, the route currently falls back to default and logs a warning.
+
+Optional form fields for evaluation:
+- `ground_truth_document_type` (string)
+- `ground_truth_json` (JSON object string)
+- `evaluation_notes` (string)
+
+### Ground truth JSON shapes
+
+`ground_truth_json` accepts either:
 
 1. Flat fields object:
 ```json
@@ -195,7 +212,7 @@ Optional:
 }
 ```
 
-### Response Shape
+### Success response shape
 
 ```json
 {
@@ -205,18 +222,123 @@ Optional:
     "total_time": 2.34,
     "evaluation_run_id": 12,
     "stage_timings": {
-      "document_loading": 0.21,
-      "quality_check": 0.01
+      "document_loading": 0.2031,
+      "classification": 0.0123
     },
-    "finalJson": {}
+    "finalJson": {
+      "claimant_name": "JOHN DOE"
+    }
   }
 }
 ```
 
-## Batch Inference
+### Error response contract (strict)
 
-Use:
+Error body format is intentionally fixed:
+```json
+{"error":"<error_code>"}
+```
 
+Mappings:
+- `400` -> `{"error":"file_missing"}`
+  - missing file upload
+  - unsupported upload MIME/type
+- `422` -> `{"error":"unsupported_document_type"}`
+  - classifier result unsupported
+- `500` -> `{"error":"internal_server_error"}`
+  - all internal runtime failures (OCR, LLM, parsing, DB, etc.)
+
+## Pipeline Behavior
+
+### OCR pipeline (`src/api/pipeline/ocr_pipeline.py`)
+
+The OCR pipeline runs these stages:
+1. `document_loading`
+2. `quality_check`
+3. `preprocessor_build`
+4. `preprocessing`
+5. `ocr`
+6. `classification`
+7. `extraction`
+8. `normalization`
+
+Preprocessing is engine-specific and configured in [`config/preprocessing.yaml`](./config/preprocessing.yaml) with `true`, `false`, and `check` modes.
+
+### LLM pipeline (`src/api/pipeline/llm_pipeline.py`)
+
+The LLM pipeline runs these stages:
+1. `document_loading`
+2. `classification`
+3. `classification_validation`
+4. `extraction`
+5. `extraction_validation`
+6. `normalization`
+
+Prompt templates and rules are centralized in [`config/llm_prompts.yaml`](./config/llm_prompts.yaml).
+
+## Configuration Guide (Common Changes You Will Actually Make)
+
+### `config/ocr.yaml`
+
+This is the main runtime switchboard:
+- choose default API pipeline (`api.default_pipeline`)
+- choose OCR engine (`ocr.engine`)
+- set PDF rasterization (`ocr.document_loading.pdf_dpi`, `pdf_format`)
+- configure LLM model/timeout (`llm.*`)
+- enable/disable evaluation (`evaluation.enabled`)
+
+Common updates:
+- Switch default pipeline:
+  - set `api.default_pipeline: ocr` or `llm`
+- Switch OCR engine:
+  - set `ocr.engine: paddle` or `tesseract`
+- Improve OCR rendering quality:
+  - increase `ocr.document_loading.pdf_dpi` (slower but usually clearer)
+- Disable eval writes temporarily:
+  - set `evaluation.enabled: false`
+
+### `config/preprocessing.yaml`
+
+Controls stage selection per engine:
+- `preprocessing.tesseract.*`
+- `preprocessing.paddle.*`
+- `thresholds.*` for conditional `check` logic
+
+Use this when OCR quality drifts by document style and you want per-engine tuning without changing code.
+
+### `config/document_classifier.yaml`
+
+Contains:
+- class-specific keyword rules
+- regex patterns with weights
+- minimum score threshold (`min_score_threshold`)
+
+Use this when classification is close but brittle on noisy OCR text.
+
+### `config/llm_prompts.yaml`
+
+Contains:
+- system prompt
+- classification prompt
+- extraction template
+- referral signature policy text
+
+Use this when LLM output quality issues are instruction-driven.
+
+### `config/logging.yaml`
+
+Controls:
+- console/file handlers
+- log levels
+- formatter
+- rotation policy for `logs/app.log`
+
+## Batch Inference Workflow
+
+Script:
+- [`scripts/batch_ocr_curl.sh`](./scripts/batch_ocr_curl.sh)
+
+Basic run:
 ```bash
 scripts/batch_ocr_curl.sh \
   --list scripts/paths.txt \
@@ -224,148 +346,199 @@ scripts/batch_ocr_curl.sh \
   --output logs/ocr_batch_results.txt
 ```
 
-`scripts/paths.txt` supports per-line ground truth:
+### Input list formats (`--list`)
 
+Each non-empty line can be:
+
+1. Path only:
 ```text
-data/pdf/receipt.pdf|@data/ground_truth/receipt.json
-data/pdf/medical_certificate.pdf|@data/ground_truth/medical_certificate.json
-data/pdf/referral_letter.pdf|@data/ground_truth/referral_letter.json
+data/pdf/receipt.pdf
 ```
 
-## Configuration
+2. Path + inline ground truth JSON:
+```text
+data/pdf/receipt.pdf|{"document_type":"receipt","fields":{"total_amount":49.25}}
+```
 
-Key files:
+3. Path + ground truth JSON file:
+```text
+data/pdf/receipt.pdf|@data/ground_truth/receipt.json
+```
 
-- `config/ocr.yaml`
-  - default API pipeline
-  - OCR engine selection + engine kwargs
-  - LLM client/model settings
-  - evaluation DB enable/path
-- `config/preprocessing.yaml`
-  - per-engine preprocessing stage mode
-  - quality thresholds for `check` mode
-- `config/document_classifier.yaml`
-  - scoring rules and threshold for rule-based classifier
-- `config/llm_prompts.yaml`
-  - centralized system/classification/extraction prompt templates
-- `config/logging.yaml`
-  - console + rotating-file logging setup
+Both `|` and first `,` are accepted delimiters, but `|` is recommended for clarity.
+
+### Typical batch options
+
+- `--pipeline ocr|llm`
+- `--gt-doc-type ...`
+- `--gt-json ...`
+- `--gt-json-file ...`
+- `--eval-notes ...`
+- `--append`
+
+Output is a human-readable text report at the `--output` path.
 
 ## Evaluation (SQLite)
 
-When `evaluation.enabled: true` in `config/ocr.yaml`, every API request is persisted in SQLite (`evaluation.db_path`).
+When `evaluation.enabled: true`, each API request is persisted to SQLite (default `data/evaluation.sqlite3`).
 
-Core tables:
+Tables:
 - `documents`
 - `runs`
 - `ocr_artifacts`
 - `field_evaluations`
 - `run_metrics`
 
-Stored payloads are JSON-as-TEXT for inspectability/debugging.
+### Quick inspection
 
-### Quick DB Inspection
-
+List tables:
 ```bash
 sqlite3 data/evaluation.sqlite3 ".tables"
-sqlite3 data/evaluation.sqlite3 "SELECT id, pipeline_name, predicted_document_type, created_at FROM runs ORDER BY id DESC LIMIT 20;"
 ```
 
-## Development Notes
+Recent runs:
+```bash
+sqlite3 data/evaluation.sqlite3 \
+  "SELECT id, pipeline_name, predicted_document_type, success, latency_ms, created_at FROM runs ORDER BY id DESC LIMIT 20;"
+```
 
-Current tradeoffs/limitations:
-- OCR extractors are heuristic and document-layout sensitive; to improve robustness, these extractors will have to be fine-tuned in accordance to more available data.
-- Referral handwritten-signature detection is conservative by design (prefers false negatives over false positives).
-- OCR and LLM paths share normalization but do not share classification/extraction internals.
+Recent metrics:
+```bash
+sqlite3 data/evaluation.sqlite3 \
+  "SELECT run_id, classification_correct, exact_match_score, normalized_match_score, missing_rate, hallucination_rate FROM run_metrics ORDER BY run_id DESC LIMIT 20;"
+```
 
-## Extending to New Document Types
+Field-level diagnostics for a run:
+```bash
+sqlite3 data/evaluation.sqlite3 \
+  "SELECT field_name, expected_value, predicted_value, exact_match, normalized_match, is_missing, is_hallucinated FROM field_evaluations WHERE run_id = 42 ORDER BY field_name;"
+```
 
-Adding a new document type cleanly means updating both the decision layer (classification) and the field-shaping layer (extraction + normalization). The safest way is to add it end-to-end in small, verifiable steps rather than editing everything at once.
+Python helper summary:
+```bash
+uv run python -c "from src.evaluation import print_run_summary; print(print_run_summary(42))"
+```
 
-### Architectural principle
+## Troubleshooting
 
-In this codebase, a “document type” is a contract that must stay consistent across:
-1. classification label
-2. extraction logic
-3. normalized output schema
-4. tests and (optionally) evaluation ground truth
+### `curl: (7) Failed to connect ...`
 
-If one of these is missing, requests may classify correctly but fail during extraction or normalization.
+Server is not running or wrong host/port.
+- Start server with `scripts/run.sh`.
+- Verify URL is `http://127.0.0.1:8000/ocr`.
 
-### Step-by-step extension path
+### `{"error":"file_missing"}`
 
-### 1) Define the target schema first
+Usually one of:
+- missing `file` form field
+- unsupported MIME/file type
+- request not sent as multipart form-data
 
-Start by writing the final normalized fields you want to return for the new type. This prevents drift where OCR and LLM paths produce incompatible shapes.
+Use:
+```bash
+-F "file=@/absolute/path/to/file.pdf;type=application/pdf"
+```
 
-Then update:
-- `src/normalisation/builder.py`
-  - add `build_<new_type>_response(...)`
-  - add dispatch case in `build_final_json(...)`
-- `src/normalisation/helper.py` if new field normalizers are needed
+### `{"error":"unsupported_document_type"}`
 
-This gives you a stable output target early.
+The request ran successfully, but classifier could not map to a supported class with confidence/threshold.
+- inspect OCR/LLM logs in `logs/app.log`
+- inspect `config/document_classifier.yaml` thresholds/rules
 
-### 2) Add classification support
+### `{"error":"internal_server_error"}`
 
-For the OCR pipeline classifier:
-- update `config/document_classifier.yaml`
-  - add a new class block under `classes`
-  - provide keyword/regex scoring rules
-  - tune weights relative to existing classes
+Check `logs/app.log` for traceback. Typical causes:
+- Poppler missing (PDF render fails)
+- Tesseract binary missing (when using tesseract engine)
+- LLM config/key issues
+- malformed ground-truth JSON
+- SQLite write failure
 
-If needed, add targeted heuristics in:
-- `src/classification/document_classifier.py`
+### LLM runs fail immediately
 
-Goal at this stage: the classifier can assign the new label with stable threshold behavior.
+Check:
+- `.env` has `OPENAI_API_KEY`
+- `config/ocr.yaml -> llm.enabled: true`
+- `config/ocr.yaml -> llm.model` is valid for your provider key
 
-### 3) Implement OCR extractor
+### OCR is too noisy for extraction
 
-Create extractor implementation:
-- add class in `src/extraction/extractors/` (usually one file per type)
-- implement `extract(...) -> RawExtraction`
-- use helper modules in `src/extraction/helpers/` for geometry/span parsing
+First-line adjustments:
+- increase `ocr.document_loading.pdf_dpi`
+- tune `config/preprocessing.yaml` per engine
+- switch engine (`paddle` vs `tesseract`) and compare
 
-Register it:
-- `src/extraction/registry.py`
+## Extending to New Document Types (Safe Playbook)
 
-Goal at this stage: OCR pipeline can classify new type and return raw fields.
+To add a new type cleanly, update classification, extraction, normalization, and tests together. Do this in small steps and verify after each step.
 
-### 4) Wire LLM schema and prompt behaviour
+### Step 1: Define normalized output schema first
 
-For the LLM path, update:
-- `src/llm/schemas.py`
-  - extend `DocumentType`
-  - add field list in `EXTRACTION_FIELDS`
-  - add alias mapping in `_DOCUMENT_TYPE_ALIASES` if needed
-- `config/llm_prompts.yaml`
-  - extend classification guidance
-  - ensure extraction instructions for new type are explicit and conservative
-- `src/llm/prompts.py`
-  - adjust builder logic only if the current generic template is insufficient
+Update:
+- [`src/normalisation/builder.py`](./src/normalisation/builder.py)
+- [`src/normalisation/helper.py`](./src/normalisation/helper.py) (if new field normalizers are required)
 
-Goal: LLM pipeline can classify and emit field keys for the new type.
+Goal: make final output contract explicit before changing upstream logic.
 
-### 5) Keep API contract and error behavior unchanged
+### Step 2: Add OCR-path classification
 
-Do not alter success envelope or standardized error response contract while adding a type. Keep changes scoped to type-specific classification/extraction/normalization logic.
+Update:
+- [`config/document_classifier.yaml`](./config/document_classifier.yaml)
+- [`src/classification/document_classifier.py`](./src/classification/document_classifier.py) only if needed
 
+Goal: classifier can predict the new label reliably.
 
-### 6) Validate in both pipelines
+### Step 3: Add OCR-path extractor
 
-Run comparative checks:
+Add/update:
+- new extractor in [`src/extraction/extractors/`](./src/extraction/extractors)
+- register in [`src/extraction/registry.py`](./src/extraction/registry.py)
+- helper logic in [`src/extraction/helpers/`](./src/extraction/helpers) if reusable
+
+Goal: OCR pipeline can classify and extract raw fields for new type.
+
+### Step 4: Add LLM-path schema and prompts
+
+Update:
+- [`src/llm/schemas.py`](./src/llm/schemas.py)
+- [`config/llm_prompts.yaml`](./config/llm_prompts.yaml)
+- [`src/llm/prompts.py`](./src/llm/prompts.py) only if template wiring must change
+
+Goal: LLM pipeline can classify/extract the same type with the same final schema.
+
+### Step 5: Add evaluation and ground-truth support
+
+Add/update:
+- ground-truth JSON files under `data/ground_truth/`
+- test list file for batch runs
+- optional analytics queries for the new fields
+
+### Step 6: Add tests and run both pipelines
+
+Run:
+```bash
+uv run pytest -q
+```
+
+Then verify:
 - `POST /ocr?pipeline=ocr`
 - `POST /ocr?pipeline=llm`
 
-Confirm:
-- same document type label
-- normalized schema keys match expected contract
-- no regressions in existing document types
+for the same document samples and confirm output key consistency.
 
-### Common pitfalls when adding a type
+## Development Workflow
 
-- Classifier label mismatch vs extractor registry key (string mismatch).
-- Normalization builder missing dispatch branch.
-- LLM schema updated but prompt instructions still biased to old types.
-- Ground truth shape differs from expected wrapped format (`document_type` + `fields`).
-- Overly permissive classifier weights causing false positives on existing types.
+Typical loop:
+1. Edit code/config.
+2. Keep server running via `scripts/run.sh` (auto-reload).
+3. Test single docs via `curl`.
+4. Test batches via `scripts/batch_ocr_curl.sh`.
+5. Inspect `logs/app.log`.
+6. Inspect evaluation DB for regression tracking.
+7. Run `uv run pytest -q` before finalizing changes.
+
+## Current Limitations (Explicit)
+
+- Rule-based extractors are still layout-sensitive for heavily noisy documents.
+- Handwritten signature detection for referral letters is conservative by design (prefers false negatives over false positives).
+- OCR and LLM paths share normalization, but classification/extraction internals are independent and tuned separately.
