@@ -38,21 +38,31 @@ def _optional_nonempty(value: str | None) -> str | None:
     return normalized or None
 
 
-def _parse_ground_truth_json(raw_payload: str | None) -> dict[str, Any] | None:
+def _parse_ground_truth_json(
+    raw_payload: str | None,
+) -> tuple[dict[str, Any] | None, str | None]:
     """
     Parse optional ground-truth JSON payload supplied through multipart form data.
+
+    Supported payload shapes:
+    1. Flat fields object:
+       {"claimant_name": "JOHN DOE", "total_amount": "49.28"}
+    2. Wrapped object:
+       {"document_type": "receipt", "fields": {...}}
 
     Args:
         raw_payload (str | None): Raw form value for ground truth JSON.
 
     Returns:
-        dict[str, Any] | None: Parsed object payload or `None` when omitted.
+        tuple[dict[str, Any] | None, str | None]:
+            - Parsed field payload (or `None` if omitted).
+            - Optional ground-truth document type extracted from wrapped payload.
 
     Raises:
         ValueError: If payload is invalid JSON or not an object.
     """
     if raw_payload is None or not raw_payload.strip():
-        return None
+        return None, None
 
     try:
         payload = json.loads(raw_payload)
@@ -62,7 +72,21 @@ def _parse_ground_truth_json(raw_payload: str | None) -> dict[str, Any] | None:
     if not isinstance(payload, dict):
         raise ValueError("ground_truth_json must be a JSON object.")
 
-    return payload
+    if "fields" in payload:
+        fields = payload.get("fields")
+        document_type = payload.get("document_type")
+
+        if not isinstance(fields, dict):
+            raise ValueError("ground_truth_json.fields must be a JSON object.")
+        if document_type is not None and not isinstance(document_type, str):
+            raise ValueError("ground_truth_json.document_type must be a string.")
+
+        normalized_document_type = (
+            document_type.strip() if isinstance(document_type, str) else None
+        )
+        return fields, (normalized_document_type or None)
+
+    return payload, None
 
 
 def _persist_request_evaluation(
@@ -157,6 +181,9 @@ async def ocr_endpoint(
         pipeline (PipelineName | None): Optional pipeline selector (`ocr` or `llm`).
         ground_truth_document_type (str | None): Optional gold document type label.
         ground_truth_json (str | None): Optional gold JSON payload (multipart form value).
+            Supports:
+            - flat fields object
+            - wrapped object with `document_type` + `fields`
         evaluation_notes (str | None): Optional notes persisted with evaluation document row.
         dispatcher (PipelineDispatcher): Startup-initialized pipeline dispatcher.
         evaluation_settings (EvaluationSettings): Startup-initialized evaluation persistence settings.
@@ -171,7 +198,24 @@ async def ocr_endpoint(
     """
     trace_id = uuid4().hex[:8]
     try:
-        parsed_ground_truth_json = _parse_ground_truth_json(ground_truth_json)
+        parsed_ground_truth_json, inferred_document_type = _parse_ground_truth_json(
+            ground_truth_json
+        )
+        explicit_document_type = _optional_nonempty(ground_truth_document_type)
+        effective_ground_truth_document_type = (
+            explicit_document_type or inferred_document_type
+        )
+        if (
+            explicit_document_type
+            and inferred_document_type
+            and explicit_document_type != inferred_document_type
+        ):
+            logger.warning(
+                "Ground-truth document type mismatch; using explicit form value | trace_id=%s | form_value=%s | json_value=%s",
+                trace_id,
+                explicit_document_type,
+                inferred_document_type,
+            )
         file_bytes = await file.read()
         selected_pipeline = pipeline or dispatcher.default_pipeline
         logger.info(
@@ -216,7 +260,7 @@ async def ocr_endpoint(
                 final_json=final_json,
                 total_time=total_time,
                 stage_timings=stage_timings,
-                ground_truth_document_type=_optional_nonempty(ground_truth_document_type),
+                ground_truth_document_type=effective_ground_truth_document_type,
                 ground_truth_json=parsed_ground_truth_json,
                 notes=_optional_nonempty(evaluation_notes),
             )
