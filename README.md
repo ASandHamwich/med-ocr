@@ -57,62 +57,73 @@ med-ocr/
 └── tests/                      # pytest suite
 ```
 
-## Installation
+## Setup and Run (Detailed Walkthrough)
 
-### Prerequisites
+If you are setting up this repository for the first time, use this sequence. The flow is designed so you can validate each layer incrementally before debugging pipeline logic.
 
-- Python `3.13+` (see `.python-version`)
-- One of:
-  - `uv` (recommended, repo uses `uv.lock`)
-  - `pip` + virtualenv
+### 1) Prerequisites
 
-System tools likely needed in local environments:
-- Tesseract binary (for `pytesseract` runtime path)
-- Poppler (for PDF rasterization used by `pdf2image`)
+You need Python `3.13+` (see `.python-version`). The project is dependency-managed with `uv`, and a committed `uv.lock` is present, so `uv` is the recommended path for deterministic installs.
 
-### Environment Setup
+For OCR-specific runtime support, install system dependencies:
+- Tesseract binary (required when `ocr.engine=tesseract`)
+- Poppler tools (required by `pdf2image` to rasterize PDFs)
 
-Using `uv`:
+### 2) Create environment and install dependencies
+
+Recommended (`uv`):
 
 ```bash
 uv sync
 source .venv/bin/activate
 ```
 
-Using `pip`:
+At this stage, a good sanity check is:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -e .
+uv run pytest -q
 ```
 
-### Environment Variables
+If tests pass, your Python/runtime dependency layer is healthy.
 
-Create `.env` with at least:
+### 3) Configure environment variables
+
+Create a local `.env` file. At minimum, set:
 
 ```bash
 OPENAI_API_KEY=your_key_here
 ```
 
-`OPENAI_API_KEY` is used by the LLM pipeline (`src/llm/litellm_client.py`) when `llm.client=litellm`.
+This key is read by `src/llm/litellm_client.py` through the environment variable named in `config/ocr.yaml -> llm.api_key_env`.
 
-## Running Locally
+If you are only testing the OCR pipeline (`?pipeline=ocr`), the key is not required for request execution, but keeping `.env` ready avoids future friction when switching to the LLM path.
 
-### Start API
+### 4) Confirm configuration intent before boot
+
+Before starting the server, quickly verify:
+- `config/ocr.yaml -> api.default_pipeline`
+- `config/ocr.yaml -> ocr.engine`
+- `config/ocr.yaml -> evaluation.enabled`
+
+This prevents confusion where a request appears to run “the wrong pipeline” because the default pipeline in config was changed previously.
+
+### 5) Start the API
+
+Run:
 
 ```bash
 scripts/run.sh
 ```
 
-The script runs:
-- `uvicorn src.api.main:app`
-- `--reload`
-- watches both `src/` and `config/` (`*.py` and `*.yaml`)
+The script launches Uvicorn with reload and watches both:
+- source code (`src/**/*.py`)
+- configuration (`config/**/*.yaml`)
 
-### Manual Request
+So changes to pipeline logic and config values both trigger reload in local development.
 
-OCR pipeline:
+### 6) Send a verification request
+
+OCR path:
 
 ```bash
 curl -X POST "http://127.0.0.1:8000/ocr?pipeline=ocr" \
@@ -120,7 +131,7 @@ curl -X POST "http://127.0.0.1:8000/ocr?pipeline=ocr" \
   -F "file=@/absolute/path/document.pdf;type=application/pdf"
 ```
 
-LLM pipeline:
+LLM path:
 
 ```bash
 curl -X POST "http://127.0.0.1:8000/ocr?pipeline=llm" \
@@ -128,7 +139,18 @@ curl -X POST "http://127.0.0.1:8000/ocr?pipeline=llm" \
   -F "file=@/absolute/path/document.pdf;type=application/pdf"
 ```
 
-If `pipeline` query arg is omitted, default comes from `config/ocr.yaml -> api.default_pipeline`.
+If `pipeline` is omitted, the route uses `config/ocr.yaml -> api.default_pipeline`.
+
+### 7) Inspect outputs and logs
+
+For each request, inspect:
+- API response:
+  - `result.document_type`
+  - `result.finalJson`
+  - `result.stage_timings`
+  - `result.evaluation_run_id` (if evaluation enabled)
+- Logs in `logs/app.log` for stage-level traces
+- SQLite rows in `data/evaluation.sqlite3` for persisted evaluation diagnostics
 
 ## API Usage
 
@@ -255,3 +277,95 @@ Current tradeoffs/limitations:
 - OCR extractors are heuristic and document-layout sensitive; to improve robustness, these extractors will have to be fine-tuned in accordance to more available data.
 - Referral handwritten-signature detection is conservative by design (prefers false negatives over false positives).
 - OCR and LLM paths share normalization but do not share classification/extraction internals.
+
+## Extending to New Document Types
+
+Adding a new document type cleanly means updating both the decision layer (classification) and the field-shaping layer (extraction + normalization). The safest way is to add it end-to-end in small, verifiable steps rather than editing everything at once.
+
+### Architectural principle
+
+In this codebase, a “document type” is a contract that must stay consistent across:
+1. classification label
+2. extraction logic
+3. normalized output schema
+4. tests and (optionally) evaluation ground truth
+
+If one of these is missing, requests may classify correctly but fail during extraction or normalization.
+
+### Step-by-step extension path
+
+### 1) Define the target schema first
+
+Start by writing the final normalized fields you want to return for the new type. This prevents drift where OCR and LLM paths produce incompatible shapes.
+
+Then update:
+- `src/normalisation/builder.py`
+  - add `build_<new_type>_response(...)`
+  - add dispatch case in `build_final_json(...)`
+- `src/normalisation/helper.py` if new field normalizers are needed
+
+This gives you a stable output target early.
+
+### 2) Add classification support
+
+For the OCR pipeline classifier:
+- update `config/document_classifier.yaml`
+  - add a new class block under `classes`
+  - provide keyword/regex scoring rules
+  - tune weights relative to existing classes
+
+If needed, add targeted heuristics in:
+- `src/classification/document_classifier.py`
+
+Goal at this stage: the classifier can assign the new label with stable threshold behavior.
+
+### 3) Implement OCR extractor
+
+Create extractor implementation:
+- add class in `src/extraction/extractors/` (usually one file per type)
+- implement `extract(...) -> RawExtraction`
+- use helper modules in `src/extraction/helpers/` for geometry/span parsing
+
+Register it:
+- `src/extraction/registry.py`
+
+Goal at this stage: OCR pipeline can classify new type and return raw fields.
+
+### 4) Wire LLM schema and prompt behaviour
+
+For the LLM path, update:
+- `src/llm/schemas.py`
+  - extend `DocumentType`
+  - add field list in `EXTRACTION_FIELDS`
+  - add alias mapping in `_DOCUMENT_TYPE_ALIASES` if needed
+- `config/llm_prompts.yaml`
+  - extend classification guidance
+  - ensure extraction instructions for new type are explicit and conservative
+- `src/llm/prompts.py`
+  - adjust builder logic only if the current generic template is insufficient
+
+Goal: LLM pipeline can classify and emit field keys for the new type.
+
+### 5) Keep API contract and error behavior unchanged
+
+Do not alter success envelope or standardized error response contract while adding a type. Keep changes scoped to type-specific classification/extraction/normalization logic.
+
+
+### 6) Validate in both pipelines
+
+Run comparative checks:
+- `POST /ocr?pipeline=ocr`
+- `POST /ocr?pipeline=llm`
+
+Confirm:
+- same document type label
+- normalized schema keys match expected contract
+- no regressions in existing document types
+
+### Common pitfalls when adding a type
+
+- Classifier label mismatch vs extractor registry key (string mismatch).
+- Normalization builder missing dispatch branch.
+- LLM schema updated but prompt instructions still biased to old types.
+- Ground truth shape differs from expected wrapped format (`document_type` + `fields`).
+- Overly permissive classifier weights causing false positives on existing types.
