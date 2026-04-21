@@ -54,7 +54,10 @@ def validate_llm_extraction(
     return LLMExtractionResult(document_type=document_type, fields=fields)
 
 
-def normalize_llm_output(document_type: DocumentType, raw_fields: dict[str, Any]) -> dict:
+def normalize_llm_output(
+    document_type: DocumentType,
+    raw_fields: dict[str, Any],
+) -> dict[str, Any]:
     """
     Normalize validated LLM extraction fields to final API shape.
 
@@ -63,7 +66,7 @@ def normalize_llm_output(document_type: DocumentType, raw_fields: dict[str, Any]
         raw_fields (dict[str, Any]): Raw extracted fields.
 
     Returns:
-        dict: Final normalized JSON payload.
+        dict[str, Any]: Final normalized JSON payload.
     """
     if document_type == "unsupported":
         return {}

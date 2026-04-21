@@ -52,7 +52,7 @@ def extract_date_from_text(text: str) -> str | None:
         - DD-MM-YYYY
         - YYYY-MM-DD
         - DD/MM/YY
-        - DD-Mon-YYYY  (e.g. 30-Nov-2022)  
+        - DD-Mon-YYYY  (e.g. 30-Nov-2022)
 
     Args:
         text (str): Source text to scan.

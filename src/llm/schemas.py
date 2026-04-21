@@ -14,13 +14,6 @@ DocumentType = Literal[
     "unsupported",
 ]
 
-SUPPORTED_DOCUMENT_TYPES: set[DocumentType] = {
-    "receipt",
-    "medical_certificate",
-    "referral_letter",
-    "unsupported",
-}
-
 EXTRACTION_FIELDS: dict[DocumentType, tuple[str, ...]] = {
     "receipt": (
         "claimant_name",

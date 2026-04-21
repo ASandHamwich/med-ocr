@@ -12,7 +12,9 @@ DEFAULT_PROMPT_CONFIG_PATH = Path("config/llm_prompts.yaml")
 
 
 @lru_cache(maxsize=4)
-def load_prompt_config(config_path: str | Path = DEFAULT_PROMPT_CONFIG_PATH) -> dict[str, str]:
+def load_prompt_config(
+    config_path: str | Path = DEFAULT_PROMPT_CONFIG_PATH,
+) -> dict[str, str]:
     """
     Load prompt templates from YAML configuration.
 
