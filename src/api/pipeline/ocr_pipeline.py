@@ -22,6 +22,7 @@ class OCRPipeline:
         ocr_engine: OCREngine,
         classifier: DocumentClassifier,
         preprocessing_config: dict[str, Any],
+        document_loading_config: dict[str, Any] | None = None,
     ):
         """
         Initialize the OCR pipeline with startup-scoped dependencies.
@@ -30,10 +31,21 @@ class OCRPipeline:
             ocr_engine (OCREngine): OCR engine implementation.
             classifier (DocumentClassifier): Rule-based document classifier.
             preprocessing_config (dict[str, Any]): YAML-derived preprocessing configuration.
+            document_loading_config (dict[str, Any] | None): Optional PDF/image loading
+                options, for example `pdf_dpi` and `pdf_format`.
         """
         self.ocr_engine = ocr_engine
         self.classifier = classifier
         self.preprocessing_config = preprocessing_config
+        self.document_loading_config = document_loading_config or {}
+
+        self.pdf_dpi = int(self.document_loading_config.get("pdf_dpi", 200))
+        self.pdf_format = str(self.document_loading_config.get("pdf_format", "ppm"))
+
+        if self.pdf_dpi <= 0:
+            raise ValueError("document_loading_config.pdf_dpi must be > 0")
+        if not self.pdf_format.strip():
+            raise ValueError("document_loading_config.pdf_format must be non-empty")
 
     def run(self, pages: list[Image.Image]) -> tuple[str, dict[str, Any], float]:
         """
@@ -103,5 +115,11 @@ class OCRPipeline:
         Returns:
             tuple[str, dict[str, Any], float]: Classified document type, normalized payload, and total runtime in seconds.
         """
-        pages = load_document(file_bytes, filename, content_type)
+        pages = load_document(
+            file_bytes=file_bytes,
+            filename=filename,
+            content_type=content_type,
+            dpi=self.pdf_dpi,
+            format=self.pdf_format,
+        )
         return self.run(pages)

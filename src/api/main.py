@@ -37,6 +37,7 @@ async def lifespan(app: FastAPI):
         ocr_engine=app.state.ocr_engine,
         classifier=app.state.classifier,
         preprocessing_config=app.state.preprocessing_config,
+        document_loading_config=ocr_config.get("ocr", {}).get("document_loading", {}),
     )
 
     logger.info("Resources initialised; service ready. Begin by sending documents to /ocr.")

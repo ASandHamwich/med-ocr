@@ -1,6 +1,11 @@
 ocr:
   engine: tesseract
 
+  document_loading:
+    # PDF rasterization settings used by pdf2image.convert_from_bytes(...)
+    pdf_dpi: 200
+    pdf_format: ppm
+
   paddle:
     # PaddleOCR constructor kwargs.
     init_kwargs:
