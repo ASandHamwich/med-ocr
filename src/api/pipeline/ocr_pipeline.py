@@ -73,7 +73,13 @@ class OCRPipeline:
             )
 
         extractor = EXTRACTOR_REGISTRY[classification.document_type]
-        raw_fields = extractor.extract(ocr_result)
+        extract_with_pages = getattr(extractor, "extract_with_pages", None)
+        if classification.document_type == "referral_letter" and callable(
+            extract_with_pages
+        ):
+            raw_fields = extract_with_pages(ocr_result, processed_pages)
+        else:
+            raw_fields = extractor.extract(ocr_result)
 
         final_json = build_final_json(classification.document_type, raw_fields)
         total_time = time.time() - start_time
