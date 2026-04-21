@@ -1,11 +1,14 @@
+"""Referral-letter field extraction heuristics and signature detection."""
+
+from __future__ import annotations
+
 import re
 
 import cv2
 import numpy as np
 from PIL import Image
 
-from src.ocr.result import OCRDocumentResult, OCRLine, OCRPageResult, OCRSpan
-from src.extraction.extractors.base import BaseExtractor
+from src.extraction.extractors.base import BaseExtractor, RawExtraction
 from src.extraction.helpers.geometry import bbox_bounds
 from src.extraction.helpers.span_queries import (
     collect_all_spans,
@@ -14,6 +17,7 @@ from src.extraction.helpers.span_queries import (
     nearest_right_text,
 )
 from src.extraction.helpers.text_parsing import extract_money_from_text, normalize_text
+from src.ocr.result import OCRDocumentResult, OCRLine, OCRPageResult, OCRSpan
 from src.utils.image_handling import ensure_grayscale, pil_to_np
 
 
@@ -49,8 +53,21 @@ class ReferralLetterExtractor(BaseExtractor):
         "road",
         "street",
     }
+    _SIGNATURE_MIN_PAGE_SIDE = 120
+    _SIGNATURE_SEARCH_START_RATIO = 0.62
+    _SIGNATURE_SEARCH_END_RATIO = 0.95
+    _SIGNATURE_MIN_ROI_HEIGHT_RATIO = 0.12
+    _TEXT_MASK_PAD = 4
+    _MIN_CANDIDATE_PIXELS = 120
+    _COMPONENT_AREA_MIN = 80
+    _COMPONENT_AREA_MAX = 8000
+    _COMPONENT_WIDTH_MIN = 24
+    _COMPONENT_HEIGHT_MIN = 6
+    _COMPONENT_ASPECT_RATIO_MIN = 1.8
+    _COMPONENT_DENSITY_MAX = 0.55
+    _MIN_SIGNATURE_COMPONENTS = 1
 
-    def extract(self, ocr_result: OCRDocumentResult) -> dict[str, str | bool | None]:
+    def extract(self, ocr_result: OCRDocumentResult) -> RawExtraction:
         """
         Extract target referral-letter fields from an OCR document result.
 
@@ -58,7 +75,7 @@ class ReferralLetterExtractor(BaseExtractor):
             ocr_result (OCRDocumentResult): OCR document result containing page spans and full text.
 
         Returns:
-            dict[str, str | bool | None]: Extracted field values keyed by canonical referral-letter field names.
+            RawExtraction: Extracted field values keyed by canonical referral-letter field names.
         """
         return self._extract_fields(ocr_result, pages=None)
 
@@ -66,7 +83,7 @@ class ReferralLetterExtractor(BaseExtractor):
         self,
         ocr_result: OCRDocumentResult,
         pages: list[Image.Image],
-    ) -> dict[str, str | bool | None]:
+    ) -> RawExtraction:
         """
         Extract referral-letter fields with optional page-image heuristics.
 
@@ -75,7 +92,7 @@ class ReferralLetterExtractor(BaseExtractor):
             pages (list[Image.Image]): Preprocessed page images aligned with OCR page order.
 
         Returns:
-            dict[str, str | bool | None]: Extracted field values keyed by canonical referral-letter field names.
+            RawExtraction: Extracted field values keyed by canonical referral-letter field names.
         """
         return self._extract_fields(ocr_result, pages=pages)
 
@@ -83,7 +100,7 @@ class ReferralLetterExtractor(BaseExtractor):
         self,
         ocr_result: OCRDocumentResult,
         pages: list[Image.Image] | None,
-    ) -> dict[str, str | bool | None]:
+    ) -> RawExtraction:
         """
         Build the full referral extraction payload.
 
@@ -92,7 +109,7 @@ class ReferralLetterExtractor(BaseExtractor):
             pages (list[Image.Image] | None): Optional page images for image-based heuristics.
 
         Returns:
-            dict[str, str | bool | None]: Extracted field values.
+            RawExtraction: Extracted field values.
         """
         spans = collect_all_spans(ocr_result)
         lines = [line for page in ocr_result.pages for line in page.lines]
@@ -286,13 +303,18 @@ class ReferralLetterExtractor(BaseExtractor):
         Returns:
             bool: `True` only when non-text scribble-like evidence is found.
         """
+        # Signature detection depends on the image itself; if extraction is
+        # running in OCR-only mode (no images), we intentionally return False.
         if not pages or not ocr_result.pages:
             return False
 
         first_page = ocr_result.pages[0]
+        # We also require OCR lines/spans so the detector can locate likely
+        # sign-off zones and mask printed text regions before component checks.
         if not first_page.lines or not first_page.spans:
             return False
 
+        # Current heuristic is page-local and conservative: inspect only page 1.
         first_image = pages[0]
         return self._detect_handwritten_signature(first_page, first_image)
 
@@ -316,6 +338,7 @@ class ReferralLetterExtractor(BaseExtractor):
         Returns:
             bool: `True` if a handwritten-like mark is detected, else `False`.
         """
+        # Convert to grayscale first so thresholding/connected-component logic operates in one dimension.
         image_array = pil_to_np(page_image)
         gray = ensure_grayscale(image_array)
         if gray.ndim != 2 or gray.size == 0:
@@ -323,38 +346,105 @@ class ReferralLetterExtractor(BaseExtractor):
 
         gray_u8 = gray.astype(np.uint8, copy=False)
         height, width = gray_u8.shape
-        if height < 120 or width < 120:
+        if (
+            height < self._SIGNATURE_MIN_PAGE_SIDE
+            or width < self._SIGNATURE_MIN_PAGE_SIDE
+        ):
             return False
 
-        y_start = int(height * 0.62)
-        y_end = int(height * 0.95)
+        # 1) Select a conservative lower-page search window, optionally nudged
+        # by sign-off text anchors (e.g. "Kind regards").
+        search_window = self._resolve_signature_search_window(page_result, height)
+        if search_window is None:
+            return False
 
-        signoff_hints: list[float] = []
+        y_start, y_end = search_window
+        roi = gray_u8[y_start:y_end, :]
+
+        # 2) Build mask for OCR text boxes so typed text does not count as ink.
+        text_mask = self._build_text_mask(page_result, y_start, y_end, width)
+        
+        # 3) Keep only non-text dark regions and denoise morphology artifacts.
+        candidate = self._build_signature_candidate_mask(roi, text_mask)
+        if int(np.count_nonzero(candidate)) < self._MIN_CANDIDATE_PIXELS:
+            return False
+
+        # 4) Count connected components that match signature-like geometry.
+        signature_components = self._count_signature_components(candidate)
+        return signature_components >= self._MIN_SIGNATURE_COMPONENTS
+
+    def _resolve_signature_search_window(
+        self,
+        page_result: OCRPageResult,
+        height: int,
+    ) -> tuple[int, int] | None:
+        """
+        Choose lower-page y-range where handwritten signatures are likely to appear.
+
+        Args:
+            page_result (OCRPageResult): OCR page metadata with reconstructed lines.
+            height (int): Page image height in pixels.
+
+        Returns:
+            tuple[int, int] | None: `(y_start, y_end)` inclusive-exclusive ROI bounds,
+            or `None` if a meaningful region cannot be formed.
+        """
+        y_start = int(height * self._SIGNATURE_SEARCH_START_RATIO)
+        y_end = int(height * self._SIGNATURE_SEARCH_END_RATIO)
+
+        signoff_hints = self._collect_signoff_hint_ymins(page_result)
+        if signoff_hints:
+            # Start no higher than the earliest sign-off hint to avoid body text.
+            y_start = max(y_start, int(min(signoff_hints)))
+
+        y_start = max(0, min(y_start, height - 1))
+        y_end = max(y_start + 1, min(y_end, height))
+
+        min_roi_height = int(height * self._SIGNATURE_MIN_ROI_HEIGHT_RATIO)
+        if (y_end - y_start) < min_roi_height:
+            return None
+
+        return y_start, y_end
+
+    def _collect_signoff_hint_ymins(self, page_result: OCRPageResult) -> list[float]:
+        """
+        Collect y-min coordinates for sign-off text hints (e.g. 'Kind regards').
+
+        Args:
+            page_result (OCRPageResult): OCR page metadata with reconstructed lines.
+
+        Returns:
+            list[float]: Y-min values of detected sign-off hint lines.
+        """
+        hints: list[float] = []
         for line in page_result.lines:
             if not line.bbox:
                 continue
             if self._SIGNOFF_HINT_RE.search(normalize_text(line.text)):
                 _, y_min, _, _ = bbox_bounds(line.bbox)
-                signoff_hints.append(y_min)
+                hints.append(y_min)
+        return hints
 
-        if signoff_hints:
-            y_start = max(y_start, int(min(signoff_hints)))
+    def _build_text_mask(
+        self,
+        page_result: OCRPageResult,
+        y_start: int,
+        y_end: int,
+        width: int,
+    ) -> np.ndarray:
+        """
+        Build binary mask that covers OCR text boxes inside the signature ROI.
 
-        y_start = max(0, min(y_start, height - 1))
-        y_end = max(y_start + 1, min(y_end, height))
-        if (y_end - y_start) < int(height * 0.12):
-            return False
+        Args:
+            page_result (OCRPageResult): OCR page metadata with text spans.
+            y_start (int): ROI start y-coordinate.
+            y_end (int): ROI end y-coordinate.
+            width (int): Image width in pixels.
 
-        roi = gray_u8[y_start:y_end, :]
-        _, ink = cv2.threshold(
-            roi,
-            0,
-            255,
-            cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU,
-        )
-
-        text_mask = np.zeros_like(ink, dtype=np.uint8)
-        pad = 4
+        Returns:
+            np.ndarray: Binary text mask where text regions are 255.
+        """
+        text_mask = np.zeros((y_end - y_start, width), dtype=np.uint8)
 
         for span in page_result.spans:
             if span.bbox is None:
@@ -364,16 +454,41 @@ class ReferralLetterExtractor(BaseExtractor):
             if span_y_max < y_start or span_y_min > y_end:
                 continue
 
-            x1 = max(0, int(x_min) - pad)
-            x2 = min(width, int(x_max) + pad)
-            y1 = max(y_start, int(span_y_min) - pad) - y_start
-            y2 = min(y_end, int(span_y_max) + pad) - y_start
+            x1 = max(0, int(x_min) - self._TEXT_MASK_PAD)
+            x2 = min(width, int(x_max) + self._TEXT_MASK_PAD)
+            y1 = max(y_start, int(span_y_min) - self._TEXT_MASK_PAD) - y_start
+            y2 = min(y_end, int(span_y_max) + self._TEXT_MASK_PAD) - y_start
 
             if x2 <= x1 or y2 <= y1:
                 continue
 
             text_mask[y1:y2, x1:x2] = 255
 
+        return text_mask
+
+    def _build_signature_candidate_mask(
+        self,
+        roi: np.ndarray,
+        text_mask: np.ndarray,
+    ) -> np.ndarray:
+        """
+        Produce cleaned non-text ink mask used for handwritten-signature detection.
+
+        Args:
+            roi (np.ndarray): Grayscale ROI from lower page.
+            text_mask (np.ndarray): Mask of OCR text boxes within ROI.
+
+        Returns:
+            np.ndarray: Binary mask of candidate handwritten ink.
+        """
+        _, ink = cv2.threshold(
+            roi,
+            0,
+            255,
+            cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU,
+        )
+
+        # Remove text footprint first, then keep only stable connected strokes.
         candidate = cv2.bitwise_and(ink, cv2.bitwise_not(text_mask))
         candidate = cv2.morphologyEx(
             candidate,
@@ -387,11 +502,19 @@ class ReferralLetterExtractor(BaseExtractor):
             np.ones((3, 3), dtype=np.uint8),
             iterations=1,
         )
+        return candidate
 
-        if int(np.count_nonzero(candidate)) < 120:
-            return False
+    def _count_signature_components(self, candidate_mask: np.ndarray) -> int:
+        """
+        Count connected components that satisfy handwritten-signature geometry.
 
-        label_image = (candidate > 0).astype(np.uint8)
+        Args:
+            candidate_mask (np.ndarray): Binary non-text ink mask.
+
+        Returns:
+            int: Number of components considered signature-like.
+        """
+        label_image = (candidate_mask > 0).astype(np.uint8)
         num_labels, _, stats, _ = cv2.connectedComponentsWithStats(
             label_image,
             connectivity=8,
@@ -400,22 +523,34 @@ class ReferralLetterExtractor(BaseExtractor):
         signature_components = 0
         for index in range(1, num_labels):
             _, _, comp_w, comp_h, area = stats[index]
-            if area < 80 or area > 8000:
-                continue
-            if comp_w < 24 or comp_h < 6:
-                continue
+            if self._is_signature_component(comp_w, comp_h, area):
+                signature_components += 1
 
-            aspect_ratio = comp_w / max(1, comp_h)
-            density = area / max(1, comp_w * comp_h)
+        return signature_components
 
-            if aspect_ratio < 1.8:
-                continue
-            if density > 0.55:
-                continue
+    def _is_signature_component(self, width: int, height: int, area: int) -> bool:
+        """
+        Check whether one connected component matches signature-like constraints.
 
-            signature_components += 1
+        Args:
+            width (int): Component width in pixels.
+            height (int): Component height in pixels.
+            area (int): Component pixel area.
 
-        return signature_components >= 1
+        Returns:
+            bool: `True` for elongated, sparse stroke-like components.
+        """
+        if area < self._COMPONENT_AREA_MIN or area > self._COMPONENT_AREA_MAX:
+            return False
+        if width < self._COMPONENT_WIDTH_MIN or height < self._COMPONENT_HEIGHT_MIN:
+            return False
+
+        aspect_ratio = width / max(1, height)
+        if aspect_ratio < self._COMPONENT_ASPECT_RATIO_MIN:
+            return False
+
+        density = area / max(1, width * height)
+        return density <= self._COMPONENT_DENSITY_MAX
 
     def _extract_total_amount_paid(self, spans: list[OCRSpan]) -> str | None:
         """
