@@ -168,7 +168,9 @@ for file_path in "${input_files[@]}"; do
   echo "Content-Type: $content_type" >> "$output_file"
 
   curl_result=""
-  if ! curl_result="$(curl -sS -X POST "$endpoint_url" \
+  if ! curl_result="$(curl -q -sS -X POST "$endpoint_url" \
+      --connect-timeout 0 \
+      --max-time 0 \
       -H "accept: application/json" \
       -F "file=@${file_path};type=${content_type}" \
       -w $'\n__HTTP_STATUS__:%{http_code}')"; then
