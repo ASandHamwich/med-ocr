@@ -1,7 +1,10 @@
+"""Medical-certificate field extraction heuristics over OCR output."""
+
+from __future__ import annotations
+
 import re
 
-from src.ocr.result import OCRDocumentResult, OCRSpan
-from src.extraction.extractors.base import BaseExtractor
+from src.extraction.extractors.base import BaseExtractor, RawExtraction
 from src.extraction.helpers.span_queries import (
     collect_all_spans,
     find_best_anchor,
@@ -9,6 +12,7 @@ from src.extraction.helpers.span_queries import (
     nearest_right_text,
 )
 from src.extraction.helpers.text_parsing import extract_date_from_text, normalize_text
+from src.ocr.result import OCRDocumentResult, OCRSpan
 
 
 class MedicalCertificateExtractor(BaseExtractor):
@@ -21,7 +25,7 @@ class MedicalCertificateExtractor(BaseExtractor):
         flags=re.IGNORECASE,
     )
 
-    def extract(self, ocr_result: OCRDocumentResult) -> dict[str, str | None]:
+    def extract(self, ocr_result: OCRDocumentResult) -> RawExtraction:
         """
         Extract target medical-certificate fields from an OCR document result.
 
@@ -29,7 +33,7 @@ class MedicalCertificateExtractor(BaseExtractor):
             ocr_result (OCRDocumentResult): OCR document result containing page spans and full text.
 
         Returns:
-            dict[str, str | None]: Extracted field values keyed by canonical medical-certificate names.
+            RawExtraction: Extracted field values keyed by canonical medical-certificate names.
         """
         spans = collect_all_spans(ocr_result)
         full_text = ocr_result.full_text

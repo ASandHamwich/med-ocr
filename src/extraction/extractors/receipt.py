@@ -1,7 +1,10 @@
+"""Receipt-specific field extraction heuristics over OCR spans and lines."""
+
+from __future__ import annotations
+
 import re
 
-from src.ocr.result import OCRDocumentResult, OCRLine, OCRSpan
-from src.extraction.extractors.base import BaseExtractor
+from src.extraction.extractors.base import BaseExtractor, RawExtraction
 from src.extraction.helpers.span_queries import (
     collect_all_spans,
     find_best_anchor,
@@ -13,6 +16,7 @@ from src.extraction.helpers.text_parsing import (
     extract_money_from_text,
     normalize_text,
 )
+from src.ocr.result import OCRDocumentResult, OCRLine, OCRSpan
 
 
 class ReceiptExtractor(BaseExtractor):
@@ -44,7 +48,7 @@ class ReceiptExtractor(BaseExtractor):
         flags=re.IGNORECASE,
     )
 
-    def extract(self, ocr_result: OCRDocumentResult) -> dict[str, str | None]:
+    def extract(self, ocr_result: OCRDocumentResult) -> RawExtraction:
         """
         Extract target receipt fields from an OCR document result.
 
@@ -52,7 +56,7 @@ class ReceiptExtractor(BaseExtractor):
             ocr_result (OCRDocumentResult): OCR document result containing page spans and full text.
 
         Returns:
-            dict[str, str | None]: Extracted field values keyed by canonical receipt field names.
+            RawExtraction: Extracted field values keyed by canonical receipt field names.
         """
         spans = collect_all_spans(ocr_result)
         lines = [line for page in ocr_result.pages for line in page.lines]
@@ -110,7 +114,11 @@ class ReceiptExtractor(BaseExtractor):
                     name = text
                     continue
 
-                if name is not None and address is None and self._looks_like_address(text):
+                if (
+                    name is not None
+                    and address is None
+                    and self._looks_like_address(text)
+                ):
                     address = text
                     break
 
@@ -134,9 +142,9 @@ class ReceiptExtractor(BaseExtractor):
 
         sorted_spans = sorted(
             line.spans,
-            key=lambda span: min(point[0] for point in span.bbox)
-            if span.bbox
-            else float("inf"),
+            key=lambda span: (
+                min(point[0] for point in span.bbox) if span.bbox else float("inf")
+            ),
         )
 
         name_chunks: list[str] = []
@@ -275,16 +283,18 @@ class ReceiptExtractor(BaseExtractor):
             return None
 
         first_page = ocr_result.pages[0]
-        spans: list[OCRSpan] = [span for span in first_page.spans if span.bbox is not None]
+        spans: list[OCRSpan] = [
+            span for span in first_page.spans if span.bbox is not None
+        ]
 
         if not spans:
             return None
 
         spans = sorted(
             spans,
-            key=lambda span: min(point[1] for point in span.bbox)
-            if span.bbox
-            else float("inf"),
+            key=lambda span: (
+                min(point[1] for point in span.bbox) if span.bbox else float("inf")
+            ),
         )
         ignored_patterns = re.compile(
             r"\b(tax invoice|invoice|receipt|gst|subtotal|total)\b", re.IGNORECASE
