@@ -1,13 +1,13 @@
 # Select between classical OCR or LLM pipelines
 api:
-  default_pipeline: ocr
+  default_pipeline: llm
 
 ocr:
   engine: tesseract
 
   document_loading:
     # PDF rasterization settings used by pdf2image.convert_from_bytes(...)
-    pdf_dpi: 200 
+    pdf_dpi: 200
     pdf_format: ppm
 
   paddle:

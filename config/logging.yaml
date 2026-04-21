@@ -39,3 +39,7 @@ loggers:
     level: INFO
     handlers: []
     propagate: true
+  python_multipart:
+    level: WARNING
+    handlers: []
+    propagate: true
