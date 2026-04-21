@@ -10,7 +10,7 @@ import yaml
 
 def load_yaml_config(config_path: str | Path) -> dict[str, Any]:
     """
-    Load a YAML config file and returns a dictionary payload.
+    Load a YAML config file and return a dictionary payload.
 
     Args:
         config_path (str | Path): Path to the YAML config file.
@@ -23,7 +23,7 @@ def load_yaml_config(config_path: str | Path) -> dict[str, Any]:
         ValueError: If the file content is empty or not a mapping.
     """
     path = Path(config_path)
-    
+
     if not path.exists():
         raise FileNotFoundError(f"Config not found: {path}")
 

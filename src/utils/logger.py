@@ -1,4 +1,7 @@
 """Centralized logging setup utilities for CLI and API entrypoints."""
+
+from __future__ import annotations
+
 import copy
 import logging
 import logging.config
@@ -15,12 +18,12 @@ DEFAULT_LOG_CONFIG_PATH = Path("config/logging.yaml")
 def _parse_level(level: str | int) -> int:
     """
     Normalize log levels from int or string inputs.
-    
+
     Args:
         level (str | int): Log level.
-    
+
     Returns:
-        int: Normalised log level to int. 
+        int: Normalized log level as integer value.
     """
     if isinstance(level, int):
         return level
@@ -30,11 +33,13 @@ def _parse_level(level: str | int) -> int:
 
     if normalized not in level_mapping:
         raise ValueError(f"Invalid log level: {level}")
-    
+
     return level_mapping[normalized]
 
 
-def load_logging_config(config_path: str | Path = DEFAULT_LOG_CONFIG_PATH) -> dict[str, Any]:
+def load_logging_config(
+    config_path: str | Path = DEFAULT_LOG_CONFIG_PATH,
+) -> dict[str, Any]:
     """
     Load a logging dictConfig payload from a YAML file.
 
@@ -52,10 +57,8 @@ def load_logging_config(config_path: str | Path = DEFAULT_LOG_CONFIG_PATH) -> di
 
     try:
         return load_yaml_config(path)
-    
     except FileNotFoundError as exc:
         raise FileNotFoundError(f"Logging config not found: {path}") from exc
-    
     except ValueError as exc:
         raise ValueError(
             f"Logging config must be a non-empty YAML mapping: {path}"
@@ -65,12 +68,9 @@ def load_logging_config(config_path: str | Path = DEFAULT_LOG_CONFIG_PATH) -> di
 def _ensure_file_handler_directories(config: dict[str, Any]) -> None:
     """
     Create parent directories for file-based handlers declared in dictConfig.
-    
+
     Args:
         config (dict[str, Any]): Logging dictConfig.
-    
-    Returns:
-        None
     """
     handlers = config.get("handlers", {})
     if not isinstance(handlers, dict):
@@ -92,13 +92,10 @@ def _ensure_file_handler_directories(config: dict[str, Any]) -> None:
 def _override_level(config: dict[str, Any], log_level: str | int) -> None:
     """
     Apply a global level override across root, handlers, and named loggers.
-    
+
     Args:
         config (dict[str, Any]): Logging dictConfig.
-        log_level (str | int): Log level to apply global override.
-    
-    Returns:
-        None
+        log_level (str | int): Log level to apply globally.
     """
     level_name = logging.getLevelName(_parse_level(log_level))
 
@@ -132,9 +129,9 @@ def setup_logging(
 
     Args:
         app_name (str): Name of logger.
-        config_path (str | Path): Path to logging config YAML file. 
-        log_level (str | int | None): Log level to apply a global override. 
-    
+        config_path (str | Path): Path to logging config YAML file.
+        log_level (str | int | None): Optional global level override.
+
     Returns:
         logging.Logger: Logger object to begin logging.
     """

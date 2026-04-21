@@ -1,53 +1,51 @@
-from PIL import Image
-import numpy as np
-import cv2
-from src.utils.logger import get_logger
+"""Helper functions for converting and normalizing image arrays."""
 
-"""
-Helper functions for converting PIL Images to NumPy arrays and back.
-"""
+from __future__ import annotations
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+
 def pil_to_np(pil_image: Image.Image) -> np.ndarray:
     """
-    Convert a PIL image to a 2D NumPy array.
-    
-    Args:
-        pil_image (Image.Image): PIL Image.
-    
-    Returns:
-        np.ndarray: Grayscale NumPy array. 
-    """
-    img = np.array(pil_image)
+    Convert a PIL image into a NumPy array.
 
-    return img
+    Args:
+        pil_image (Image.Image): Source PIL image.
+
+    Returns:
+        np.ndarray: Image array with shape depending on source mode.
+    """
+    return np.array(pil_image)
 
 
 def np_to_pil(array: np.ndarray) -> Image.Image:
     """
-    Convert a 2D NumPy array to a PIL image.
+    Convert a NumPy image array into a PIL image.
 
     Args:
-        array (np.ndarray): NumPy array of Image. 
-    
-    Returns: 
-        Image.Image: PIL Image.
+        array (np.ndarray): Image array.
 
+    Returns:
+        Image.Image: PIL image view of the array.
     """
     return Image.fromarray(array)
 
 
 def ensure_grayscale(array: np.ndarray) -> np.ndarray:
     """
-    Convert a 2D NumPy array to a PIL image.
+    Ensure an image array is represented in grayscale (`H x W`).
 
     Args:
-        array (np.ndarray): NumPy array of Image. 
-    
-    Returns: 
-        Image.Image: PIL Image.
+        array (np.ndarray): Image array in grayscale or color format.
 
+    Returns:
+        np.ndarray: Grayscale image array.
     """
     if array.ndim == 2:
         return array
@@ -61,7 +59,7 @@ def ensure_three_channel(array: np.ndarray) -> np.ndarray:
     Ensure an image array is represented as `H x W x 3`.
 
     Args:
-        array (np.ndarray): Image array in grayscale or color format.
+        array (np.ndarray): Image array in grayscale, single-channel, RGB, or RGBA-like format.
 
     Returns:
         np.ndarray: 3-channel image array.
