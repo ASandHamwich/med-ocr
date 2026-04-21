@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import JSONResponse
 
 from src.api.depends import (
@@ -14,8 +14,13 @@ from src.api.depends import (
     get_evaluation_settings,
     get_pipeline_dispatcher,
 )
+from src.api.errors import error_response, map_exception_to_error
 from src.api.pipeline.dispatcher import PipelineDispatcher, PipelineName
 from src.evaluation import create_document, evaluate_run, get_connection
+from src.utils.document_loading import (
+    PDF_MIME_TYPE,
+    SUPPORTED_IMAGE_MIME_TYPES,
+)
 from src.utils.logger import get_logger
 
 router = APIRouter()
@@ -36,6 +41,21 @@ def _optional_nonempty(value: str | None) -> str | None:
         return None
     normalized = value.strip()
     return normalized or None
+
+
+def _is_supported_upload(file: UploadFile) -> bool:
+    """
+    Validate whether uploaded file metadata matches supported document types.
+
+    Missing/invalid MIME type is treated as `file_missing` per API contract.
+    """
+    if file.content_type == PDF_MIME_TYPE:
+        return True
+
+    if file.content_type in SUPPORTED_IMAGE_MIME_TYPES:
+        return True
+
+    return False
 
 
 def _parse_ground_truth_json(
@@ -107,9 +127,6 @@ def _persist_request_evaluation(
     """
     Persist one API request into evaluation storage.
 
-    Tracking failures are intentionally isolated from request processing to avoid
-    turning observability issues into user-facing OCR failures.
-
     Args:
         trace_id (str): Request correlation id.
         settings (EvaluationSettings): Runtime evaluation persistence settings.
@@ -165,8 +182,8 @@ def _persist_request_evaluation(
 
 @router.post("/ocr")
 async def ocr_endpoint(
-    file: UploadFile,
-    pipeline: PipelineName | None = None,
+    file: UploadFile | str | None = File(default=None),
+    pipeline: str | None = None,
     ground_truth_document_type: str | None = Form(default=None),
     ground_truth_json: str | None = Form(default=None),
     evaluation_notes: str | None = Form(default=None),
@@ -177,8 +194,8 @@ async def ocr_endpoint(
     Process an uploaded document through either OCR or LLM pipeline.
 
     Args:
-        file (UploadFile): Uploaded document file (PDF or image).
-        pipeline (PipelineName | None): Optional pipeline selector (`ocr` or `llm`).
+        file (UploadFile | str | None): Uploaded document file (PDF or image).
+        pipeline (str | None): Optional pipeline selector (`ocr` or `llm`).
         ground_truth_document_type (str | None): Optional gold document type label.
         ground_truth_json (str | None): Optional gold JSON payload (multipart form value).
             Supports:
@@ -192,12 +209,25 @@ async def ocr_endpoint(
         JSONResponse: Structured success payload with document type, elapsed time, and final JSON.
 
     Notes:
-        - Evaluation persistence failures are logged but do not fail the request.
-        - Invalid `ground_truth_json` is treated as a request error and returned
-          as a 400 response payload.
+        - Internal parsing/persistence/model failures are mapped to 500 with
+          `internal_server_error`.
     """
     trace_id = uuid4().hex[:8]
     try:
+        if file is None or isinstance(file, str):
+            logger.warning("Document request missing upload file | trace_id=%s", trace_id)
+            return error_response(400, "file_missing")
+        upload_file = cast(UploadFile, file)
+
+        if not _is_supported_upload(upload_file):
+            logger.warning(
+                "Document request rejected due to unsupported upload type | trace_id=%s | filename=%s | content_type=%s",
+                trace_id,
+                upload_file.filename,
+                upload_file.content_type,
+            )
+            return error_response(400, "file_missing")
+
         parsed_ground_truth_json, inferred_document_type = _parse_ground_truth_json(
             ground_truth_json
         )
@@ -217,32 +247,51 @@ async def ocr_endpoint(
                 explicit_document_type,
                 inferred_document_type,
             )
-        file_bytes = await file.read()
-        selected_pipeline = pipeline or dispatcher.default_pipeline
+        file_bytes = await upload_file.read()
+        requested_pipeline = _optional_nonempty(pipeline)
+        if requested_pipeline in {"ocr", "llm"}:
+            selected_pipeline = cast(PipelineName, requested_pipeline)
+        else:
+            if requested_pipeline is not None:
+                logger.warning(
+                    "Document request provided invalid pipeline; using default | trace_id=%s | requested=%s | default=%s",
+                    trace_id,
+                    requested_pipeline,
+                    dispatcher.default_pipeline,
+                )
+            selected_pipeline = dispatcher.default_pipeline
         logger.info(
             "Document request started | trace_id=%s | pipeline=%s | filename=%s | content_type=%s | bytes=%s",
             trace_id,
             selected_pipeline,
-            file.filename,
-            file.content_type,
+            upload_file.filename,
+            upload_file.content_type,
             len(file_bytes),
         )
         document_type, final_json, total_time, stage_timings = (
             dispatcher.run_uploaded_document(
                 selected_pipeline,
                 file_bytes=file_bytes,
-                filename=file.filename,
-                content_type=file.content_type,
+                filename=upload_file.filename,
+                content_type=upload_file.content_type,
                 trace_id=trace_id,
             )
         )
+
+        if not document_type or document_type == "unsupported":
+            logger.info(
+                "Document request classified as unsupported | trace_id=%s | pipeline=%s",
+                trace_id,
+                selected_pipeline,
+            )
+            return error_response(422, "unsupported_document_type")
 
         logger.info(
             "Document request completed | trace_id=%s | pipeline=%s | filename=%s | "
             "document_type=%s | total_time=%.2fs | stage_timings=%s | result=%s",
             trace_id,
             selected_pipeline,
-            file.filename,
+            upload_file.filename,
             document_type,
             total_time,
             {key: round(value, 4) for key, value in stage_timings.items()},
@@ -251,13 +300,11 @@ async def ocr_endpoint(
 
         evaluation_run_id: int | None = None
         try:
-            # Evaluation persistence is best-effort by design. Request success
-            # should not depend on SQLite availability.
             evaluation_run_id = _persist_request_evaluation(
                 trace_id=trace_id,
                 settings=evaluation_settings,
-                filename=file.filename,
-                content_type=file.content_type,
+                filename=upload_file.filename,
+                content_type=upload_file.content_type,
                 selected_pipeline=selected_pipeline,
                 document_type=document_type,
                 final_json=final_json,
@@ -278,6 +325,8 @@ async def ocr_endpoint(
                 "Document request evaluation persistence failed | trace_id=%s",
                 trace_id,
             )
+            # Database/evaluation failures are internal-server errors by contract.
+            return error_response(500, "internal_server_error")
 
         return JSONResponse(
             {
@@ -295,8 +344,12 @@ async def ocr_endpoint(
         )
 
     except Exception as exc:
-        logger.exception("Document request failed | trace_id=%s", trace_id)
-        return JSONResponse(
-            status_code=400,
-            content={"message": f"Error: {str(exc)}"},
+        status_code, error_code = map_exception_to_error(exc)
+        # Keep public responses minimal while preserving full internal trace logs.
+        logger.exception(
+            "Document request failed | trace_id=%s | status_code=%s | error_code=%s",
+            trace_id,
+            status_code,
+            error_code,
         )
+        return error_response(status_code, error_code)

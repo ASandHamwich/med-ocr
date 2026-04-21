@@ -3,8 +3,10 @@
 from contextlib import asynccontextmanager
 from typing import AsyncIterator, cast
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 
+from src.api.errors import error_response
 from src.api.pipeline.dispatcher import PipelineDispatcher, PipelineName
 from src.api.pipeline.llm_pipeline import LLMPipeline
 from src.api.pipeline.ocr_pipeline import OCRPipeline
@@ -13,7 +15,9 @@ from src.classification.document_classifier import DocumentClassifier
 from src.evaluation.db import get_connection
 from src.ocr.engine.build import build_ocr_engine
 from src.utils.config import load_yaml_config
-from src.utils.logger import setup_logging
+from src.utils.logger import get_logger, setup_logging
+
+logger = get_logger(__name__)
 
 
 @asynccontextmanager
@@ -98,3 +102,41 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+):
+    """
+    Enforce standardized API error payload for request validation failures.
+
+    File-field validation issues are mapped to `file_missing` (400). 
+    All other validation failures are collapsed to internal server error.
+    """
+    logger.exception(
+        "Request validation failed | path=%s",
+        request.url.path,
+        exc_info=exc,
+    )
+
+    has_file_error = any(
+        "file" in {str(part) for part in error.get("loc", ())}
+        for error in exc.errors()
+    )
+    if has_file_error:
+        return error_response(400, "file_missing")
+
+    return error_response(500, "internal_server_error")
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """
+    Enforce standardized API error payload for uncaught runtime exceptions.
+
+    Public response is intentionally minimal; full traceback remains in logs.
+    """
+    logger.exception("Unhandled API exception | path=%s", request.url.path, exc_info=exc)
+    return error_response(500, "internal_server_error")
