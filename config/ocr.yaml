@@ -1,9 +1,9 @@
 ocr:
-  engine: tesseract
+  engine: paddle
 
   document_loading:
     # PDF rasterization settings used by pdf2image.convert_from_bytes(...)
-    pdf_dpi: 200
+    pdf_dpi: 300
     pdf_format: ppm
 
   paddle:
